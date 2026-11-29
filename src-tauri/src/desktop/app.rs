@@ -341,7 +341,6 @@ fn setup_desktop(
     }
     start_desktop_business_after_update_gate(DesktopBusinessStartup {
         app: app.handle().clone(),
-        launch_mode: setup.launch_mode,
         runtime: setup.runtime,
         connector_lifecycles: setup.connector_lifecycles,
         connector_processes: setup.connector_processes,

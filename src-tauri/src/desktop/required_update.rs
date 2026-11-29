@@ -22,7 +22,7 @@ fn start_periodic_update_recheck(app: tauri::AppHandle, diagnostics: StartupDiag
                     let startup_health = app.state::<DesktopState>().startup_health.clone();
                     apply_updater_health_status(&startup_health, &status);
                     if startup_update_decision(&status) == StartupUpdateDecision::RequireUpdate {
-                        enforce_required_update(&app, status, &diagnostics).await;
+                        enforce_required_update(&app, &status, &diagnostics).await;
                         return;
                     }
                 }
@@ -61,7 +61,7 @@ fn start_relay_rejection_watch(app: tauri::AppHandle, diagnostics: StartupDiagno
             Ok(Ok(status)) => relay_required_status(Some(status), relay_detail),
             Ok(Err(_)) | Err(_) => relay_required_status(None, relay_detail),
         };
-        enforce_required_update(&app, status, &diagnostics).await;
+        enforce_required_update(&app, &status, &diagnostics).await;
     });
 }
 
@@ -95,46 +95,27 @@ pub(super) fn relay_required_status(
     status
 }
 
-/// Stops Relay, the local event service and managed connectors, then shows the
-/// forced-update page. Runs at most once per process.
+/// Latch business admission without interrupting the Relay transport or accepted work.
 pub(super) async fn enforce_required_update(
     app: &tauri::AppHandle,
-    status: AppUpdateStatus,
+    status: &AppUpdateStatus,
     diagnostics: &StartupDiagnostics,
 ) {
+    let state = app.state::<DesktopState>();
+    let detail = updater_required_detail(status);
+    state.runtime.require_update(detail.clone()).await;
+    state
+        .connector_processes
+        .restrict_for_required_update(detail.clone())
+        .await;
     if REQUIRED_UPDATE_ENFORCED.swap(true, Ordering::SeqCst) {
         return;
     }
-    let (runtime, connector_processes, config_path, startup_health) = {
-        let state = app.state::<DesktopState>();
-        (
-            state.runtime.clone(),
-            state.connector_processes.clone(),
-            state.config_path.clone(),
-            state.startup_health.clone(),
-        )
-    };
-    let detail = updater_required_detail(&status);
-    diagnostics.warn(format!(
-        "required update while running; stopping business components: {detail}"
-    ));
-    for failure in connector_processes
-        .stop_for_required_update(&config_path, detail.clone())
-        .await
-    {
-        diagnostics.warn(format!(
-            "failed to stop connector for required update: {failure}"
-        ));
-    }
-    if let Err(err) = runtime.stop_for_required_update(detail.clone()).await {
-        diagnostics.warn(format!(
-            "failed to stop runtime for required update: {err:#}"
-        ));
-    }
     let dialog_detail = required_update_dialog_detail(&detail);
-    startup_health.set_component("updater", "官方更新器", "degraded", Some(detail));
-    mark_business_startup_skipped(&startup_health, "必须先完成客户端升级");
-    if let Err(error) = app.emit(APP_UPDATE_REQUIRED_EVENT, &status) {
+    state
+        .startup_health
+        .set_component("updater", "官方更新器", "degraded", Some(detail));
+    if let Err(error) = app.emit(APP_UPDATE_REQUIRED_EVENT, status) {
         diagnostics.warn(format!("failed to emit required update event: {error}"));
     }
     show_main_window(app, Some(diagnostics), MainWindowOpenReason::RequiredUpdate);
@@ -145,7 +126,7 @@ pub(super) async fn enforce_required_update(
 /// the reason itself instead of relying on the forced-update page being seen.
 pub(super) fn required_update_dialog_detail(detail: &str) -> String {
     format!(
-        "{detail}。本机已停止接收平台调用，本地应用也已停止，升级完成后恢复。点击“检查官方更新”可下载并安装。"
+        "{detail}。本机已停止接收新的平台调用，已接收的调用仍可返回结果。点击“检查官方更新”可下载并安装。"
     )
 }
 
@@ -174,7 +155,7 @@ mod tests {
     fn native_dialog_names_the_required_version_and_the_stopped_work() {
         let detail = required_update_dialog_detail(&updater_required_detail(&checked(true, None)));
         assert!(detail.starts_with("当前版本 0.17.0 已停止支持，必须先升级到 0.17.3。"));
-        assert!(detail.contains("已停止接收平台调用"));
+        assert!(detail.contains("已接收的调用仍可返回结果"));
         assert!(detail.contains("检查官方更新"));
     }
 

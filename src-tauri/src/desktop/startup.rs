@@ -316,7 +316,6 @@ pub(super) fn config_is_authorized(config: &AgentConfig) -> bool {
 
 pub(super) struct DesktopBusinessStartup {
     pub(super) app: tauri::AppHandle,
-    pub(super) launch_mode: DesktopLaunchMode,
     pub(super) runtime: AgentRuntimeManager,
     pub(super) connector_lifecycles: ConnectorLifecycleManager,
     pub(super) connector_processes: ConnectorProcessManager,

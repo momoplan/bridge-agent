@@ -30,7 +30,8 @@ impl LocalEventServerRuntime {
             .await
             {
                 Ok(None) => return,
-                Ok(Some(server)) => {
+                Ok(Some(mut server)) => {
+                    server.restrict_new_requests_with(self.inner.required_update.clone());
                     let bind_addr = server.bind_addr();
                     let recovered = previous_error.take().is_some();
                     push_log_entry(

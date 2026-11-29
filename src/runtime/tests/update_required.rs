@@ -37,60 +37,60 @@
         manager.stop().await.unwrap();
     }
 
-    #[tokio::test]
-    async fn relay_update_required_stops_reconnecting_until_stopped() {
-        let mut relay = FakeRelay::start();
-        let dir = tempdir().unwrap();
-        let manager = AgentRuntimeManager::new();
-        manager
-            .start(update_required_config(&relay, dir.path()), &dir.path().join("agent-config.json"))
-            .await
-            .unwrap();
-        let mut session = relay.accept().await;
-        assert!(matches!(session.next_frame().await, DeviceFrameKind::Capabilities(_)));
-        session
-            .send_frame(v1::RelayFrame {
-                frame: Some(RelayFrameKind::UpdateRequired(v1::UpdateRequired {
-                    platform: std::env::consts::OS.into(),
-                    minimum_supported_version: "9.0.0".into(),
-                    message: "请升级到最新版本".into(),
-                })),
-            })
-            .await;
-        session.close();
-
-        tokio::time::timeout(std::time::Duration::from_secs(3), async {
-            while manager.snapshot().await.status != RuntimeStatus::UpdateRequired {
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            }
-        })
-        .await
-        .expect("runtime did not enter update-required state");
-        // A regular disconnect would reconnect after `reconnect_secs`.
-        tokio::time::sleep(std::time::Duration::from_millis(1_200)).await;
-        assert_eq!(relay.attempts(), 1);
-        let detail = manager.snapshot().await.last_error.unwrap();
-        assert!(detail.contains("请升级到最新版本"), "{detail}");
-        assert!(detail.contains("9.0.0"), "{detail}");
-
-        manager.stop().await.unwrap();
-        assert_eq!(manager.snapshot().await.status, RuntimeStatus::Stopped);
-        let error = manager
-            .start(update_required_config(&relay, dir.path()), &dir.path().join("agent-config.json"))
-            .await
-            .expect_err("stopping must not permit an unsupported client to start again");
-        assert!(error.to_string().contains("必须先升级"));
-        assert_eq!(relay.attempts(), 1);
+    fn update_notice() -> v1::RelayFrame {
+        v1::RelayFrame {
+            frame: Some(RelayFrameKind::UpdateRequired(v1::UpdateRequired {
+                minimum_supported_version: "9.0.0".into(),
+                message: "请升级".into(),
+                platform: std::env::consts::OS.into(),
+            })),
+        }
     }
 
     #[tokio::test]
-    async fn required_update_before_start_blocks_start_without_opening_a_connection() {
-        let relay = FakeRelay::start();
+    async fn update_required_before_start_reconnects_with_admission_still_restricted() {
+        let mut relay = FakeRelay::start();
         let dir = tempdir().unwrap();
         let manager = AgentRuntimeManager::new();
-        manager.stop_for_required_update("需要官方更新".into()).await.unwrap();
-        let error = manager.start(update_required_config(&relay, dir.path()), &dir.path().join("agent-config.json"))
-            .await.expect_err("background startup must respect a concurrent required update");
-        assert!(error.to_string().contains("需要官方更新"));
-        assert_eq!(relay.attempts(), 0);
+        manager.require_update("需要官方更新".into()).await;
+        manager.start(update_required_config(&relay, dir.path()), &dir.path().join("config.json")).await.unwrap();
+        let mut session = relay.accept().await;
+        assert!(matches!(session.next_frame().await, DeviceFrameKind::Capabilities(_)));
+        session.close();
+        let mut session = relay.accept().await;
+        assert!(matches!(session.next_frame().await, DeviceFrameKind::Capabilities(_)));
+        session.send_frame(v1::RelayFrame { frame: Some(RelayFrameKind::RegisteredAck(v1::RegisteredAck {
+            agent_id: "dev_update_required".into(), workspace_id: 1, connection_id: "second".into(),
+            registered_at_epoch_seconds: 1, heartbeat_timeout_secs: 75,
+        })) }).await;
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                let snapshot = manager.snapshot().await;
+                if snapshot.relay_registered {
+                    assert_eq!(snapshot.status, RuntimeStatus::UpdateRequired);
+                    assert_eq!(snapshot.last_error.as_deref(), Some("需要官方更新"));
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        manager.stop().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn update_required_connect_rejection_waits_for_shutdown() {
+        let relay = FakeRelay::rejecting(tonic::Code::FailedPrecondition);
+        let dir = tempdir().unwrap();
+        let manager = AgentRuntimeManager::new();
+        manager.require_update("需要官方更新".into()).await;
+        manager.start(update_required_config(&relay, dir.path()), &dir.path().join("config.json")).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while manager.snapshot().await.status != RuntimeStatus::UpdateRequired {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        assert_eq!(relay.attempts(), 1);
+        assert!(!manager.snapshot().await.relay_registered);
+        manager.stop().await.unwrap();
     }

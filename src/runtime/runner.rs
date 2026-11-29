@@ -113,8 +113,7 @@ impl RuntimeRunner {
                 else {
                     return true;
                 };
-                if let Some(notice) = err.downcast_ref::<RelayUpdateRequired>() {
-                    self.enter_update_required(notice, shutdown_rx).await;
+                if self.wait_after_update_rejection(&err, shutdown_rx).await {
                     return false;
                 }
                 self.enter_backoff(err.to_string(), &format!("connection ended: {err:#}"))
@@ -143,6 +142,9 @@ impl RuntimeRunner {
                 false
             }
             Ok(Err(err)) => {
+                if self.wait_after_update_rejection(&err, shutdown_rx).await {
+                    return false;
+                }
                 self.enter_backoff(err.to_string(), &format!("connect failed: {err:#}"))
                     .await;
                 true
@@ -307,6 +309,10 @@ impl RelayConnection<'_> {
         if submission.response.is_closed() {
             return Ok(());
         }
+        if let Some(reason) = self.runner.inner.required_update.get() {
+            let _ = submission.response.send(Err(reason.clone()));
+            return Ok(());
+        }
         let event = submission.event;
         let event_id = event.event_id.clone();
         let app_id = event.app_id.clone();
@@ -371,8 +377,7 @@ impl RelayConnection<'_> {
                     .push_log("warn", "ignored unsupported relay frame")
                     .await;
             }
-            // Terminal: Relay ends the stream right after this notice.
-            RelayInbound::UpdateRequired(notice) => return Err(notice.into()),
+            RelayInbound::UpdateRequired(notice) => restrict_runtime(&self.runner.inner, notice.status_detail()).await,
         }
         Ok(())
     }
@@ -399,6 +404,9 @@ impl RelayConnection<'_> {
                 self.queue_invocation(AgentMessage::LocalAppInvokeRequest(request)).await?
             }
             AgentMessage::StreamAttach(attach) => {
+                if let Some(reason) = self.runner.inner.required_update.get() {
+                    return self.send(stream_closed(&attach.attach_id, StreamCloseCode::AppUnavailable, reason.clone())).await;
+                }
                 let target = self.runner.registry.read().await.local_app_stream(&attach.app_id);
                 if let Some(closed) = self.streams.attach(attach, target) {
                     self.send(closed).await?;
@@ -530,11 +538,12 @@ impl RuntimeRunner {
             let mut state = self.inner.state.lock().await;
             let now = now_ms();
             state.snapshot.revision = state.snapshot.revision.saturating_add(1);
-            state.snapshot.status = RuntimeStatus::Online;
+            let restriction = self.inner.required_update.get();
+            state.snapshot.status = if restriction.is_some() { RuntimeStatus::UpdateRequired } else { RuntimeStatus::Online };
             state.snapshot.relay_registered = true;
             state.snapshot.relay_registered_at = Some(ack.registered_at_epoch_seconds);
             state.snapshot.last_relay_seen_at = Some(now);
-            state.snapshot.last_error = None;
+            state.snapshot.last_error = restriction.cloned();
             state.snapshot.last_event_at = now;
             state.last_relay_seen_event_at = Some(now);
             state.snapshot.clone()

@@ -26,25 +26,12 @@ fn client_os_version() -> Option<String> {
         .clone()
 }
 
-/// Relay's terminal notice: this client is below the minimum supported version
-/// of its platform. Reconnecting cannot succeed until the client is upgraded.
+/// The minimum version required for business calls on this connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RelayUpdateRequired {
     minimum_supported_version: String,
     message: String,
 }
-
-impl std::fmt::Display for RelayUpdateRequired {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "relay requires client {} or later",
-            self.minimum_supported_version
-        )
-    }
-}
-
-impl std::error::Error for RelayUpdateRequired {}
 
 impl RelayUpdateRequired {
     fn status_detail(&self) -> String {
@@ -55,32 +42,37 @@ impl RelayUpdateRequired {
     }
 }
 
+async fn restrict_runtime(inner: &RuntimeInner, reason: String) {
+    let detail = inner.required_update.get_or_init(|| reason);
+    let snapshot = {
+        let mut state = inner.state.lock().await;
+        if matches!(state.snapshot.status, RuntimeStatus::Stopped | RuntimeStatus::Stopping | RuntimeStatus::UpdateRequired) {
+            return;
+        }
+        state.snapshot.status = RuntimeStatus::UpdateRequired;
+        state.snapshot.last_error = Some(detail.clone());
+        state.snapshot.revision = state.snapshot.revision.saturating_add(1);
+        state.snapshot.last_event_at = now_ms();
+        state.snapshot.clone()
+    };
+    tracing::warn!(%detail, "client update required; new business calls restricted");
+    publish_runtime_event(inner, RuntimeEvent::SnapshotChanged(snapshot));
+}
+
 impl RuntimeRunner {
-    /// Stops reconnecting: Relay will reject this client until it is upgraded.
-    async fn enter_update_required(
-        &self,
-        notice: &RelayUpdateRequired,
-        shutdown_rx: &mut watch::Receiver<bool>,
-    ) {
-        *self.inner.required_update.lock().await = Some(notice.status_detail());
-        if let Some(queue) = &self.event_queue {
-            if let Err(error) = queue.subscriptions(None).await {
-                tracing::error!(%error, "cannot invalidate device subscriptions");
-            }
+    /// An explicit terminal status from the peer ends admission for this process.
+    async fn wait_after_update_rejection(
+        &self, error: &anyhow::Error, shutdown: &mut watch::Receiver<bool>,
+    ) -> bool {
+        let Some(reason) = self.inner.required_update.get() else { return false };
+        if !error.downcast_ref::<tonic::Status>().is_some_and(|status| status.code() == tonic::Code::FailedPrecondition) {
+            return false;
         }
         self.update_snapshot(
-            RuntimeStatus::UpdateRequired,
-            Some(notice.status_detail()),
-            self.config.relay.agent_id.clone(),
-            self.config.relay.url.clone(),
-            self.config_path.clone(),
-        )
-        .await;
-        self.push_log(
-            "error",
-            &format!("{notice}; reconnect stopped until the client is upgraded"),
-        )
-        .await;
-        wait_until_shutdown(shutdown_rx).await;
+            RuntimeStatus::UpdateRequired, Some(reason.clone()), self.config.relay.agent_id.clone(),
+            self.config.relay.url.clone(), self.config_path.clone(),
+        ).await;
+        wait_until_shutdown(shutdown).await;
+        true
     }
 }

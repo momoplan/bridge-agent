@@ -5,6 +5,7 @@ async fn run_event_delivery(
     queue: EventQueue,
     sender: mpsc::Sender<LocalAppEventSubmission>,
     config_path: PathBuf,
+    required_update: Arc<std::sync::OnceLock<String>>,
     mut shutdown: watch::Receiver<bool>,
 ) {
     let mut tick = tokio::time::interval(Duration::from_secs(1));
@@ -15,7 +16,7 @@ async fn run_event_delivery(
             Some(result) = attempts.next(), if !attempts.is_empty() => {
                 persist_event_receipt(&queue, result).await;
             }
-            _ = tick.tick() => {
+            _ = tick.tick(), if required_update.get().is_none() => {
                 if let Err(error) = schedule_event_attempts(&queue, &sender, &config_path, &mut attempts).await {
                     tracing::error!(%error,"event delivery scheduling failed");
                 }
