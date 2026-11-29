@@ -47,6 +47,14 @@ impl LocalAppInstallTaskOperation {
         }
     }
 
+    pub(crate) fn log_name(self) -> &'static str {
+        match self {
+            Self::Install => "install",
+            Self::Upgrade => "upgrade",
+            Self::Sync => "sync",
+        }
+    }
+
     pub(crate) fn succeeded_message(self) -> &'static str {
         match self {
             Self::Install => "应用已安装，可进入应用完成初始化",

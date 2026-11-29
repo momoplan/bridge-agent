@@ -114,6 +114,7 @@ pub(super) async fn local_app_control_install_handler(
             &state.connector_processes,
             &state.registered_services,
             ConnectorInstallOptions {
+                operation: LocalAppInstallTaskOperation::Install,
                 install_source: selection,
                 source_identity_migration: request.source_identity_migration,
                 identity,
@@ -195,6 +196,7 @@ pub(super) async fn local_app_control_sync_handler(
             &state.connector_processes,
             &state.registered_services,
             ConnectorInstallOptions {
+                operation: LocalAppInstallTaskOperation::Sync,
                 install_source: record.install_source,
                 source_identity_migration: false,
                 identity,

@@ -88,6 +88,7 @@ pub(super) fn start_connector_app_install(
             &connector_processes,
             &registered_services,
             ConnectorInstallOptions {
+                operation,
                 install_source,
                 source_identity_migration,
                 identity,
@@ -182,8 +183,35 @@ pub(super) async fn install_connector_app_with_context(
     registered_services: &RegisteredServiceMonitor,
     options: ConnectorInstallOptions,
 ) -> Result<ConnectorAppInstallDocument, String> {
-    let prepared = prepare_connector_install(config_path, connector_processes, options).await?;
-    let operation = connector_lifecycles
+    let request = ConnectorInstallLogRequest::from_options(&options);
+    let execution = ConnectorInstallExecution {
+        config_path,
+        runtime_manager,
+        connector_lifecycles,
+        connector_processes,
+        registered_services,
+    };
+    match run_connector_install(&execution, options).await {
+        Ok(document) => Ok(document),
+        Err(failure) => {
+            log_connector_install_failure(runtime_manager, &request, &failure).await;
+            Err(failure.error)
+        }
+    }
+}
+
+async fn run_connector_install(
+    execution: &ConnectorInstallExecution<'_>,
+    options: ConnectorInstallOptions,
+) -> Result<ConnectorAppInstallDocument, ConnectorInstallFailure> {
+    let prepared = prepare_connector_install(
+        execution.config_path,
+        execution.connector_processes,
+        options,
+    )
+    .await?;
+    let operation = execution
+        .connector_lifecycles
         .begin(
             &prepared.installation_id,
             prepared.operation_kind,
@@ -194,33 +222,18 @@ pub(super) async fn install_connector_app_with_context(
                 "正在安装应用"
             },
         )
-        .await?;
-    let result = execute_connector_install(
-        config_path,
-        runtime_manager,
-        connector_lifecycles,
-        connector_processes,
-        registered_services,
-        &operation,
-        &prepared,
-    )
-    .await;
-    finish_connector_install_lifecycle(
-        config_path,
-        connector_lifecycles,
-        connector_processes,
-        operation,
-        &prepared.installation_id,
-        result,
-    )
-    .await
+        .await
+        .at_stage(ConnectorInstallStage::BeginLifecycle)?;
+    let result = execute_connector_install(execution, &operation, &prepared).await;
+    finish_connector_install_lifecycle(execution, operation, &prepared.installation_id, result)
+        .await
 }
 
 async fn prepare_connector_install(
     config_path: &Path,
     connector_processes: &ConnectorProcessManager,
     options: ConnectorInstallOptions,
-) -> Result<PreparedConnectorInstall, String> {
+) -> Result<PreparedConnectorInstall, ConnectorInstallFailure> {
     if let Some(progress) = options.progress.as_ref() {
         progress.report(
             LocalAppInstallTaskPhase::Resolving,
@@ -228,8 +241,10 @@ async fn prepare_connector_install(
             "正在解析平台注册版本",
         );
     }
-    ensure_config_exists(config_path).map_err(|err| err.to_string())?;
-    let (resolved_source, provenance) = resolve_install_package(config_path, &options).await?;
+    ensure_config_exists(config_path).at_stage(ConnectorInstallStage::Resolve)?;
+    let (resolved_source, provenance) = resolve_install_package(config_path, &options)
+        .await
+        .at_stage(ConnectorInstallStage::Resolve)?;
     if let Some(progress) = options.progress.as_ref() {
         progress.report(
             LocalAppInstallTaskPhase::Verifying,
@@ -238,7 +253,7 @@ async fn prepare_connector_install(
         );
     }
     let candidate_manifest =
-        load_connector_manifest(resolved_source.path()).map_err(|err| err.to_string())?;
+        load_connector_manifest(resolved_source.path()).at_stage(ConnectorInstallStage::Verify)?;
     let installation_id = provenance.installation_id(&candidate_manifest.app_id);
     if let Some(progress) = options.progress.as_ref() {
         progress.identity(
@@ -249,7 +264,7 @@ async fn prepare_connector_install(
     }
     provenance
         .validate_manifest(&candidate_manifest)
-        .map_err(|error| error.to_string())?;
+        .at_stage(ConnectorInstallStage::Verify)?;
     let bundled_cli = bundled_baijimu_cli_path();
     managed_tool_dependency::ensure_ready(
         &candidate_manifest,
@@ -257,16 +272,18 @@ async fn prepare_connector_install(
         bundled_cli.as_deref(),
     )
     .await
-    .map_err(|err| format!("应用依赖检查失败: {err:#}"))?;
+    .map_err(|err| format!("应用依赖检查失败: {err:#}"))
+    .at_stage(ConnectorInstallStage::Dependencies)?;
     let existing = list_connectors()
-        .map_err(|err| err.to_string())?
+        .at_stage(ConnectorInstallStage::Inspect)?
         .into_iter()
         .find(|connector| connector.app_id == installation_id);
     let restart_after_replace = if options.replace {
         match existing.as_ref() {
             Some(connector) => {
                 connector_local_app_is_healthy(config_path, &connector.app_id, connector_processes)
-                    .await?
+                    .await
+                    .at_stage(ConnectorInstallStage::Inspect)?
             }
             None => false,
         }
@@ -291,36 +308,34 @@ async fn prepare_connector_install(
 }
 
 async fn execute_connector_install(
-    config_path: &Path,
-    runtime_manager: &AgentRuntimeManager,
-    connector_lifecycles: &ConnectorLifecycleManager,
-    connector_processes: &ConnectorProcessManager,
-    registered_services: &RegisteredServiceMonitor,
+    execution: &ConnectorInstallExecution<'_>,
     operation: &ConnectorLifecycleOperation,
     prepared: &PreparedConnectorInstall,
-) -> Result<ConnectorAppInstallDocument, String> {
+) -> Result<ConnectorAppInstallDocument, ConnectorInstallFailure> {
     report_install_progress(
         prepared.options.progress.as_ref(),
         LocalAppInstallTaskPhase::Installing,
         72,
         "正在安装并注册应用",
     );
-    connector_lifecycles.advance(
-        &prepared.installation_id,
-        &operation.id,
-        prepared.operation_kind.lifecycle(),
-        "正在安装并注册应用",
-        Some(72),
-    )?;
-    let install = install_connector_candidate(config_path, connector_processes, prepared).await?;
-    let execution = ConnectorInstallExecution {
-        config_path,
-        runtime_manager,
-        connector_lifecycles,
-        connector_processes,
-        registered_services,
-    };
-    start_and_refresh_installed_connector(&execution, operation, prepared, install).await
+    execution
+        .connector_lifecycles
+        .advance(
+            &prepared.installation_id,
+            &operation.id,
+            prepared.operation_kind.lifecycle(),
+            "正在安装并注册应用",
+            Some(72),
+        )
+        .at_stage(ConnectorInstallStage::Install)?;
+    let install = install_connector_candidate(
+        execution.config_path,
+        execution.connector_processes,
+        prepared,
+    )
+    .await
+    .at_stage(ConnectorInstallStage::Install)?;
+    start_and_refresh_installed_connector(execution, operation, prepared, install).await
 }
 
 fn report_install_progress(
@@ -404,3 +419,5 @@ pub(super) fn validate_environment_install_identity(
     }
     Ok(())
 }
+
+include!("local_app_install/failure.rs");

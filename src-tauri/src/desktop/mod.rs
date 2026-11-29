@@ -11,6 +11,7 @@ mod local_app_install;
 mod local_app_management;
 mod local_app_market;
 mod local_app_ui;
+mod log_policy;
 #[cfg(target_os = "macos")]
 mod macos_permissions;
 mod market_consumer;
@@ -36,6 +37,7 @@ use local_app_install::*;
 use local_app_management::*;
 use local_app_market::*;
 use local_app_ui::*;
+use log_policy::desktop_log_plugin;
 #[cfg(target_os = "macos")]
 use macos_permissions::{AXIsProcessTrusted, AXIsProcessTrustedWithOptions, PermissionApi};
 use recovery::*;
