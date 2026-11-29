@@ -973,7 +973,7 @@ macOS、Windows、Linux 正式包只由 GitHub Actions 的受控 runner 构建�
 - 超时限制
 - 环境变量白名单
 
-桌面应用从 Finder / 启动器启动时，系统给它的 `PATH` 往往比终端登录 shell 更短。Connector 和自定义服务的生命周期命令统一使用宿主在执行边界动态解析的当前用户命令环境；`shell` 方法仍在保留安全环境白名单的同时补入其受支持的本机工具链目录。Connector 列表和客户端初始化只读取安装记录，不探测或准备本机运行环境；只有用户明确启动 Connector 时，宿主才按该 Connector 的声明发现命令、校验 Python 版本并准备隔离环境。macOS 自动发现会排除 Apple 的 `/usr/bin/python3` 开发者工具 shim，避免在普通用户设备上触发 Command Line Tools 安装提示；需要 Python 的 Connector 应使用独立解释器。
+桌面应用从 Finder / 启动器启动时，系统给它的 `PATH` 往往比终端登录 shell 更短。Connector 和自定义服务的生命周期命令统一使用宿主在执行边界动态解析的当前用户命令环境；`shell` 方法仍在保留安全环境白名单的同时补入其受支持的本机工具链目录。Connector 列表和客户端初始化只读取安装记录，不探测或准备本机运行环境；只有用户明确启动 Connector 时，宿主才按该 Connector 的声明发现命令、校验 Python 版本并准备隔离环境。安装与目录同步会创建该安装的私有数据目录及宿主签发的本机调用凭证（`management-token`、`event-publisher-token`，声明资产上传时还有上传凭证），因为能力目录在应用首次启动前就要用它们授权已声明的调用；补齐缺失凭证不探测运行环境，也不轮换已有凭证。macOS 自动发现会排除 Apple 的 `/usr/bin/python3` 开发者工具 shim，避免在普通用户设备上触发 Command Line Tools 安装提示；需要 Python 的 Connector 应使用独立解释器。
 
 对外调用参数统一使用 argv 数组形式：
 
