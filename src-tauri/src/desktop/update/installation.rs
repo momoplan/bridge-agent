@@ -56,6 +56,7 @@ async fn install_downloaded_update(
     update_bytes: &[u8],
     state: &tauri::State<'_, DesktopState>,
 ) -> Result<(), String> {
+    state.connector_processes.stop_restricted_connectors_for_install(&state.config_path).await?;
     let runtime_was_active = state.runtime.snapshot().await.status != RuntimeStatus::Stopped;
     state
         .runtime

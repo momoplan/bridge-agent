@@ -76,3 +76,21 @@
         }).await.unwrap();
         manager.stop().await.unwrap();
     }
+
+    #[tokio::test]
+    async fn update_required_connect_rejection_waits_for_shutdown() {
+        let relay = FakeRelay::rejecting(tonic::Code::FailedPrecondition);
+        let dir = tempdir().unwrap();
+        let manager = AgentRuntimeManager::new();
+        manager.require_update("需要官方更新".into()).await;
+        manager.start(update_required_config(&relay, dir.path()), &dir.path().join("config.json")).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while manager.snapshot().await.status != RuntimeStatus::UpdateRequired {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+        assert_eq!(relay.attempts(), 1);
+        assert!(!manager.snapshot().await.relay_registered);
+        manager.stop().await.unwrap();
+    }

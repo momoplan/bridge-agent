@@ -142,6 +142,9 @@ impl RuntimeRunner {
                 false
             }
             Ok(Err(err)) => {
+                if self.wait_after_update_rejection(&err, shutdown_rx).await {
+                    return false;
+                }
                 self.enter_backoff(err.to_string(), &format!("connect failed: {err:#}"))
                     .await;
                 true

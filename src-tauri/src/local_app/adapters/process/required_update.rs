@@ -3,6 +3,21 @@ impl ConnectorProcessManager {
     pub(crate) async fn restrict_for_required_update(&self, reason: String) {
         *self.start_admission.write().await = Some(reason);
     }
+
+    /// The verified package is ready. All admitted starts have finished and no new
+    /// connector may start until the upgraded process takes ownership.
+    pub(crate) async fn stop_restricted_connectors_for_install(&self, config: &Path) -> Result<(), String> {
+        if self.start_admission.read().await.is_none() {
+            return Ok(());
+        }
+        let failures = self.stop_all(config).await;
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("安装更新前停止本地应用失败：{}", failures.join("；")))
+        }
+    }
+
 }
 
 #[cfg(test)]
