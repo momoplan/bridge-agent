@@ -296,11 +296,15 @@ pub(super) fn apply_updater_failure_health(
 
 #[tauri::command]
 pub(super) async fn check_app_update(
+    app: tauri::AppHandle,
     state: tauri::State<'_, DesktopState>,
 ) -> Result<AppUpdateStatus, String> {
     match resolve_app_update_status().await {
         Ok(status) => {
             apply_updater_health_status(&state.startup_health, &status);
+            if status.force_update_required {
+                enforce_required_update(&app, &status, &state.startup_health.diagnostics).await;
+            }
             Ok(status)
         }
         Err(failure) => {

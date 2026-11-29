@@ -21,7 +21,7 @@ fn start_update_service_recovery(
                         diagnostics.warn(
                             "required update discovered after offline-capable startup; restricting new business",
                         );
-                        enforce_required_update(&app, status, &diagnostics).await;
+                        enforce_required_update(&app, &status, &diagnostics).await;
                     }
                     return;
                 }
@@ -88,7 +88,7 @@ async fn startup_update_gate_allows_business(
     match update_status {
         Ok(Ok(status)) => match startup_update_decision(&status) {
             StartupUpdateDecision::RequireUpdate => {
-                enforce_required_update(app, status, diagnostics).await;
+                enforce_required_update(app, &status, diagnostics).await;
                 return false;
             }
             StartupUpdateDecision::Continue => {

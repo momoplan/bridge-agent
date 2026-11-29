@@ -22,7 +22,7 @@ fn start_periodic_update_recheck(app: tauri::AppHandle, diagnostics: StartupDiag
                     let startup_health = app.state::<DesktopState>().startup_health.clone();
                     apply_updater_health_status(&startup_health, &status);
                     if startup_update_decision(&status) == StartupUpdateDecision::RequireUpdate {
-                        enforce_required_update(&app, status, &diagnostics).await;
+                        enforce_required_update(&app, &status, &diagnostics).await;
                         return;
                     }
                 }
@@ -61,7 +61,7 @@ fn start_relay_rejection_watch(app: tauri::AppHandle, diagnostics: StartupDiagno
             Ok(Ok(status)) => relay_required_status(Some(status), relay_detail),
             Ok(Err(_)) | Err(_) => relay_required_status(None, relay_detail),
         };
-        enforce_required_update(&app, status, &diagnostics).await;
+        enforce_required_update(&app, &status, &diagnostics).await;
     });
 }
 
@@ -98,24 +98,24 @@ pub(super) fn relay_required_status(
 /// Latch business admission without interrupting the Relay transport or accepted work.
 pub(super) async fn enforce_required_update(
     app: &tauri::AppHandle,
-    status: AppUpdateStatus,
+    status: &AppUpdateStatus,
     diagnostics: &StartupDiagnostics,
 ) {
-    if REQUIRED_UPDATE_ENFORCED.swap(true, Ordering::SeqCst) {
-        return;
-    }
     let state = app.state::<DesktopState>();
-    let detail = updater_required_detail(&status);
+    let detail = updater_required_detail(status);
     state.runtime.require_update(detail.clone()).await;
     state
         .connector_processes
         .restrict_for_required_update(detail.clone())
         .await;
+    if REQUIRED_UPDATE_ENFORCED.swap(true, Ordering::SeqCst) {
+        return;
+    }
     let dialog_detail = required_update_dialog_detail(&detail);
     state
         .startup_health
         .set_component("updater", "官方更新器", "degraded", Some(detail));
-    if let Err(error) = app.emit(APP_UPDATE_REQUIRED_EVENT, &status) {
+    if let Err(error) = app.emit(APP_UPDATE_REQUIRED_EVENT, status) {
         diagnostics.warn(format!("failed to emit required update event: {error}"));
     }
     show_main_window(app, Some(diagnostics), MainWindowOpenReason::RequiredUpdate);

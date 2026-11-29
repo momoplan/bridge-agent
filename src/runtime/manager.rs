@@ -394,7 +394,8 @@ impl RuntimeTask {
             None
         };
         let queue_worker = self.event_queue.map(|queue| tokio::spawn(run_event_delivery(
-            queue, self.event_tx.clone(), PathBuf::from(&self.runner.config_path), self.shutdown_rx.clone(),
+            queue, self.event_tx.clone(), PathBuf::from(&self.runner.config_path),
+            self.inner.required_update.clone(), self.shutdown_rx.clone(),
         )));
         let event_server_task = tokio::spawn(self.event_server.run(self.shutdown_rx.clone()));
         if let Err(err) = self.runner.run(

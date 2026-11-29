@@ -7,7 +7,7 @@ async fn audit_http_request(
     let method = request.method().as_str().to_string();
     let path = request.uri().path().to_string();
     let response = match state.required_update.get() {
-        Some(reason) if path != "/healthz" => (StatusCode::SERVICE_UNAVAILABLE, reason.clone()).into_response(),
+        Some(reason) if path != "/healthz" => EventApiError::new(StatusCode::SERVICE_UNAVAILABLE, reason.clone()).into_response(),
         _ => next.run(request).await,
     };
     let status = response.status();
