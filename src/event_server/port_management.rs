@@ -6,7 +6,10 @@ async fn audit_http_request(
     let started = Instant::now();
     let method = request.method().as_str().to_string();
     let path = request.uri().path().to_string();
-    let response = next.run(request).await;
+    let response = match state.required_update.get() {
+        Some(reason) if path != "/healthz" => (StatusCode::SERVICE_UNAVAILABLE, reason.clone()).into_response(),
+        _ => next.run(request).await,
+    };
     let status = response.status();
     let status_code = status.as_u16();
     let level = if status.is_server_error() {

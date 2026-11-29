@@ -50,6 +50,7 @@ pub(crate) struct LocalEventServer {
 
 #[derive(Clone)]
 struct EventServerState {
+    required_update: Arc<std::sync::OnceLock<String>>,
     cloud_calls: crate::cloud_calls::CloudCalls,
     registry: Arc<RwLock<ServiceRegistry>>,
     event_queue: Option<EventQueue>,
@@ -182,6 +183,13 @@ impl IntoResponse for EventApiError {
 }
 
 impl LocalEventServer {
+    pub(crate) fn restrict_new_requests_with(
+        &mut self,
+        restriction: Arc<std::sync::OnceLock<String>>,
+    ) {
+        self.state.required_update = restriction;
+    }
+
     pub(crate) async fn bind(
         config: &AgentConfig,
         config_path: PathBuf,
@@ -218,6 +226,7 @@ impl LocalEventServer {
             bind,
             listener,
             state: EventServerState {
+                required_update: Default::default(),
                 cloud_calls,
                 registry,
                 event_queue,

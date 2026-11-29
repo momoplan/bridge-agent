@@ -4,7 +4,14 @@ const MAX_RELAY_INVOCATIONS: usize = 64;
 
 impl<'a> RelayConnection<'a> {
     async fn queue_invocation(&mut self, request: AgentMessage) -> Result<()> {
-        if self.invocations.len() >= MAX_RELAY_INVOCATIONS {
+        let rejection = if let Some(reason) = self.runner.inner.required_update.get() {
+            Some(("UPDATE_REQUIRED", reason.as_str()))
+        } else if self.invocations.len() >= MAX_RELAY_INVOCATIONS {
+            Some(("AGENT_BUSY", "Agent concurrent invocation limit reached; request was not executed"))
+        } else {
+            None
+        };
+        if let Some((code, message)) = rejection {
             let (request_id, local) = match request {
                 AgentMessage::InvokeRequest(r) => (r.request_id, false),
                 AgentMessage::BoundLocalAppInvokeRequest(r) => (r.request_id, true),
@@ -17,9 +24,8 @@ impl<'a> RelayConnection<'a> {
                 data: None,
                 error: Some(crate::protocol::InvokeError {
                     public_details: None,
-                    code: "AGENT_BUSY".into(),
-                    message: "Agent concurrent invocation limit reached; request was not executed"
-                        .into(),
+                    code: code.into(),
+                    message: message.into(),
                 }),
                 duration_ms: 0,
             };

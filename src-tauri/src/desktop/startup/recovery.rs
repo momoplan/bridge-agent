@@ -19,7 +19,7 @@ fn start_update_service_recovery(
                     apply_updater_health_status(&startup_health, &status);
                     if startup_update_decision(&status) == StartupUpdateDecision::RequireUpdate {
                         diagnostics.warn(
-                            "required update discovered after offline-capable startup; stopping business",
+                            "required update discovered after offline-capable startup; restricting new business",
                         );
                         enforce_required_update(&app, status, &diagnostics).await;
                     }
@@ -65,7 +65,6 @@ pub(super) fn start_desktop_business_after_update_gate(startup: DesktopBusinessS
 
 async fn startup_update_gate_allows_business(
     app: &tauri::AppHandle,
-    launch_mode: DesktopLaunchMode,
     startup_health: &StartupHealthManager,
     diagnostics: &StartupDiagnostics,
 ) -> bool {
@@ -89,27 +88,7 @@ async fn startup_update_gate_allows_business(
     match update_status {
         Ok(Ok(status)) => match startup_update_decision(&status) {
             StartupUpdateDecision::RequireUpdate => {
-                let detail = updater_required_detail(&status);
-                diagnostics.warn(format!(
-                    "startup update gate blocked configuration and business startup: {detail}"
-                ));
-                startup_health.set_component("updater", "官方更新器", "degraded", Some(detail));
-                startup_health.set_component(
-                    "config_migration",
-                    "配置迁移",
-                    "skipped",
-                    Some("必须先完成客户端升级".to_string()),
-                );
-                startup_health.set_component(
-                    "registered_service_monitor",
-                    "服务状态监控",
-                    "skipped",
-                    Some("必须先完成客户端升级".to_string()),
-                );
-                mark_business_startup_skipped(startup_health, "必须先完成客户端升级");
-                if launch_mode == DesktopLaunchMode::BackgroundAutostart {
-                    show_main_window(app, Some(diagnostics), MainWindowOpenReason::RequiredUpdate);
-                }
+                enforce_required_update(app, status, diagnostics).await;
                 return false;
             }
             StartupUpdateDecision::Continue => {
@@ -191,7 +170,6 @@ fn migrate_desktop_config(
 async fn run_desktop_business_after_update_gate(startup: DesktopBusinessStartup) {
     let DesktopBusinessStartup {
         app,
-        launch_mode,
         runtime,
         connector_lifecycles,
         connector_processes,
@@ -203,8 +181,20 @@ async fn run_desktop_business_after_update_gate(startup: DesktopBusinessStartup)
         registered_service_request_rx,
     } = startup;
 
-    if !startup_update_gate_allows_business(&app, launch_mode, &startup_health, &diagnostics).await
+    if !startup_update_gate_allows_business(&app, &startup_health, &diagnostics).await
     {
+        let reason = "客户端待升级，暂停新业务";
+        mark_business_startup_skipped(&startup_health, reason);
+        startup_health.set_component("registered_service_monitor", "服务状态监控", "skipped", Some(reason.into()));
+        if !startup_health.safe_mode() && migrate_desktop_config(&config_path, &startup_health, &diagnostics) {
+            match start_runtime_from_saved_config(&runtime, &config_path).await {
+                Ok(_) => startup_health.set_component("agent_runtime", "Agent 运行时", "ready", Some(reason.into())),
+                Err(error) => {
+                    diagnostics.error(format!("restricted Relay startup failed: {error:#}"));
+                    startup_health.set_component("agent_runtime", "Agent 运行时", "degraded", Some(error.to_string()));
+                }
+            }
+        }
         return;
     }
     start_required_update_watch(app.clone(), diagnostics.clone());

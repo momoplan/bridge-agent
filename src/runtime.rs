@@ -67,7 +67,7 @@ pub enum RuntimeStatus {
     Online,
     Backoff,
     AuthorizationRequired,
-    /// Relay rejected this client version; the runtime waits to be stopped.
+    /// Business admission is restricted pending a client update.
     UpdateRequired,
     Stopping,
 }
@@ -132,7 +132,7 @@ pub struct AgentRuntimeManager {
 struct RuntimeInner {
     cloud_calls: crate::cloud_calls::CloudCalls,
     lifecycle: Mutex<()>,
-    required_update: Mutex<Option<String>>,
+    required_update: Arc<std::sync::OnceLock<String>>,
     state: Mutex<ManagedState>,
     logs: Mutex<VecDeque<LogEntry>>,
     file_log: Mutex<Option<FileLogSink>>,
@@ -146,7 +146,7 @@ impl Default for RuntimeInner {
         Self {
             cloud_calls: Default::default(),
             lifecycle: Mutex::new(()),
-            required_update: Mutex::new(None),
+            required_update: Default::default(),
             state: Mutex::new(ManagedState::default()),
             logs: Mutex::new(VecDeque::new()),
             file_log: Mutex::new(None),

@@ -173,6 +173,23 @@ impl Drop for InvocationHarness {
 }
 
 #[tokio::test]
+async fn update_required_preserves_in_flight_result_and_rejects_new_calls() {
+    let mut h = InvocationHarness::new().await;
+    h.call("admitted", true, true).await;
+    h.entered(1).await;
+    h.socket.send_frame(update_notice()).await;
+    h.socket.heartbeat().await;
+    h.call("restricted", false, false).await;
+    let denied = h.receive().await;
+    assert_eq!(denied["request_id"], "restricted");
+    assert_eq!(denied["error"]["code"], "UPDATE_REQUIRED");
+    h.release.notify_one();
+    let result = h.receive().await;
+    assert_eq!(result["request_id"], "admitted");
+    assert_eq!(result["success"], true);
+}
+
+#[tokio::test]
 async fn slow_local_call_does_not_block_results_heartbeats_events_or_registry_refresh() {
     let mut h = InvocationHarness::new().await;
     h.call("slow", true, true).await;
