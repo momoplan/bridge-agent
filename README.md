@@ -181,20 +181,20 @@ Bridge Agent 还会按 appId 在应用私有数据目录生成权限为 `0600` �
 运行中的桌面端会发布仅当前用户可读的本机控制发现文件，`baijimu` CLI 通过随机令牌和 loopback HTTP 管理本地应用。AI 和自动化工具不需要直接修改 `agent-config.json` 或 Connector 安装目录：
 
 ```bash
-baijimu local-app device status
-baijimu local-app device market
-baijimu local-app install codex --version 1.2.3
-baijimu local-app install 36d35399-a0cd-11f1-8622-00163e3536cb --version 3.0.1 --accept-unreviewed
-baijimu local-app device list
-baijimu local-app device get codex
-baijimu local-app device start codex
-baijimu local-app device stop codex
-baijimu local-app device sync codex
-baijimu local-app device invoke codex credentialState
-baijimu local-app device uninstall codex --yes
+baijimu workspace device local-app status
+baijimu workspace device local-app market
+baijimu workspace device local-app install codex --environment-key <environmentKey> --version 1.2.3
+baijimu workspace device local-app install 36d35399-a0cd-11f1-8622-00163e3536cb --environment-key <environmentKey> --version 3.0.1 --accept-unreviewed
+baijimu workspace device local-app list
+baijimu workspace device local-app get codex
+baijimu workspace device local-app start codex
+baijimu workspace device local-app stop codex
+baijimu workspace device local-app sync codex
+baijimu workspace device local-app invoke codex credentialState
+baijimu workspace device local-app uninstall codex --yes
 ```
 
-CLI 默认自动发现并在需要时启动百积木桌面端；特殊部署可用 `BAIJIMU_LOCAL_APP_CONTROL_FILE` 或 `--control-file` 指定发现文件。未公开审核的版本必须显式传 `--accept-unreviewed`；卸载必须显式传 `--yes`。
+`install` 必须用 `--environment-key` 指定应用所属的来源环境，CLI 不从当前连接推断。CLI 默认自动发现并在需要时启动百积木桌面端；特殊部署可用 `BAIJIMU_LOCAL_APP_CONTROL_FILE` 或 `--control-file` 指定发现文件。未公开审核的版本必须显式传 `--accept-unreviewed`；卸载必须显式传 `--yes`。完整参数以 `baijimu workspace device local-app <命令> --help` 为准。
 
 ## 对外暴露的模型
 
@@ -449,7 +449,9 @@ CLI 直接修改配置文件，适合安装脚本或 agent 未运行时使用；
 
 运行时日志会同时保存在桌面端“诊断 -> 日志”和本地文件里。文件日志默认开启，按大小轮转，适合排查 Windows service 或用户机器上的联调问题。
 
-桌面壳、启动流程和 WebView 前端日志统一通过 Tauri 官方日志插件记录，按 5 MiB 轮转并保留 5 个文件；不再通过自定义前端 IPC 命令拼接日志。
+桌面壳、启动流程和 WebView 前端日志统一通过 Tauri 官方日志插件记录（macOS 为 `~/Library/Logs/com.baijimu.bridgeagent/百积木.log`），按 5 MiB 轮转并保留 5 个文件；不再通过自定义前端 IPC 命令拼接日志。该文件只记录本应用（`bridge_agent`、`bridge_agent_desktop`、启动诊断和 WebView 前端）INFO 及以上、第三方 crate WARN 及以上的日志；需要第三方调试日志时在开发构建中临时调整 `src-tauri/src/desktop/log_policy.rs`。
+
+本地应用安装、升级和同步失败时，除 CLI 或界面返回的错误外，上面的插件日志和运行时日志 `bridge-agent.log` 都会记一条 `local app <install|upgrade|sync> failed` 错误（分类 `local_app_install`），包含 appId、版本、失败阶段和错误文本，不含安装来源和凭证。本次进程中运行时从未启动过时，只写插件日志。
 
 默认日志路径：
 

@@ -42,6 +42,7 @@ pub(super) struct LocalAppControlSyncRequest {
 
 #[derive(Clone)]
 pub(super) struct ConnectorInstallOptions {
+    pub(super) operation: LocalAppInstallTaskOperation,
     pub(super) install_source: Option<local_app_contract::InstallSource>,
     pub(super) source_identity_migration: bool,
     pub(super) identity: RegisteredAppVersionIdentity,

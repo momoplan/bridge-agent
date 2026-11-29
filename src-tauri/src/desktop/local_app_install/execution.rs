@@ -40,14 +40,14 @@ async fn start_and_refresh_installed_connector(
     operation: &ConnectorLifecycleOperation,
     prepared: &PreparedConnectorInstall,
     install: ConnectorInstallResult,
-) -> Result<ConnectorAppInstallDocument, String> {
+) -> Result<ConnectorAppInstallDocument, ConnectorInstallFailure> {
     // Installation establishes the capability inventory. A failed process start
     // must not keep the installed app out of Relay's directory.
     execution
         .runtime_manager
         .apply_capabilities_from_path(execution.config_path)
         .await
-        .map_err(|err| err.to_string())?;
+        .at_stage(ConnectorInstallStage::Capabilities)?;
     execution.registered_services.request_refresh();
     let should_start = prepared.options.start || prepared.restart_after_replace;
     let started = if should_start {
@@ -57,13 +57,16 @@ async fn start_and_refresh_installed_connector(
             88,
             "应用已安装，正在启动并检查运行状态",
         );
-        execution.connector_lifecycles.advance(
-            &prepared.installation_id,
-            &operation.id,
-            ConnectorLifecycleState::Starting,
-            "应用已安装，正在启动并检查运行状态",
-            Some(88),
-        )?;
+        execution
+            .connector_lifecycles
+            .advance(
+                &prepared.installation_id,
+                &operation.id,
+                ConnectorLifecycleState::Starting,
+                "应用已安装，正在启动并检查运行状态",
+                Some(88),
+            )
+            .at_stage(ConnectorInstallStage::Start)?;
         Some(
             start_connector_and_wait(
                 execution.connector_processes,
@@ -73,7 +76,8 @@ async fn start_and_refresh_installed_connector(
                 prepared.bundled_cli.as_deref(),
             )
             .await
-            .map_err(|err| format!("新版应用已安装，但启动失败: {err}"))?,
+            .map_err(|err| format!("新版应用已安装，但启动失败: {err}"))
+            .at_stage(ConnectorInstallStage::Start)?,
         )
     } else {
         None
@@ -84,20 +88,25 @@ async fn start_and_refresh_installed_connector(
         96,
         "正在刷新本地应用能力",
     );
-    execution.connector_lifecycles.advance(
-        &prepared.installation_id,
-        &operation.id,
-        if should_start {
-            ConnectorLifecycleState::Starting
-        } else {
-            prepared.operation_kind.lifecycle()
-        },
-        "正在刷新本地应用能力",
-        Some(96),
-    )?;
+    execution
+        .connector_lifecycles
+        .advance(
+            &prepared.installation_id,
+            &operation.id,
+            if should_start {
+                ConnectorLifecycleState::Starting
+            } else {
+                prepared.operation_kind.lifecycle()
+            },
+            "正在刷新本地应用能力",
+            Some(96),
+        )
+        .at_stage(ConnectorInstallStage::Finalize)?;
     let runtime = execution.runtime_manager.snapshot().await;
-    let config = load_agent_config(execution.config_path).map_err(|err| err.to_string())?;
-    let manifest_preview = manifest_preview_json(&config).map_err(|err| err.to_string())?;
+    let config =
+        load_agent_config(execution.config_path).at_stage(ConnectorInstallStage::Finalize)?;
+    let manifest_preview =
+        manifest_preview_json(&config).at_stage(ConnectorInstallStage::Finalize)?;
     Ok(ConnectorAppInstallDocument {
         install,
         start: started,
@@ -105,57 +114,66 @@ async fn start_and_refresh_installed_connector(
         config: ConfigDocument {
             config_path: execution.config_path.display().to_string(),
             manifest_preview,
-            config: config_for_ui(&config)?,
+            config: config_for_ui(&config).at_stage(ConnectorInstallStage::Finalize)?,
             runtime,
         },
     })
 }
 
 async fn finish_connector_install_lifecycle(
-    config_path: &Path,
-    connector_lifecycles: &ConnectorLifecycleManager,
-    connector_processes: &ConnectorProcessManager,
+    execution: &ConnectorInstallExecution<'_>,
     operation: ConnectorLifecycleOperation,
     installation_id: &str,
-    result: Result<ConnectorAppInstallDocument, String>,
-) -> Result<ConnectorAppInstallDocument, String> {
+    result: Result<ConnectorAppInstallDocument, ConnectorInstallFailure>,
+) -> Result<ConnectorAppInstallDocument, ConnectorInstallFailure> {
+    let connector_lifecycles = execution.connector_lifecycles;
+    let connector_processes = execution.connector_processes;
     match result {
         Ok(document) => {
-            if document.start.is_some() {
+            let completed = if document.start.is_some() {
                 connector_lifecycles.complete_ready(
                     operation,
                     Some(document.install.version.clone()),
                     connector_processes.managed_pid(installation_id).await,
                     "应用已启动并通过就绪检查",
-                )?;
+                )
             } else {
                 connector_lifecycles.complete_stopped(
                     operation,
                     Some(document.install.version.clone()),
                     "应用已安装，等待启动",
-                )?;
-            }
+                )
+            };
+            completed.at_stage(ConnectorInstallStage::CompleteLifecycle)?;
             Ok(document)
         }
-        Err(error) => {
-            let recovered =
-                connector_local_app_is_healthy(config_path, installation_id, connector_processes)
-                    .await
-                    .unwrap_or(false);
+        Err(mut failure) => {
+            let recovered = connector_local_app_is_healthy(
+                execution.config_path,
+                installation_id,
+                connector_processes,
+            )
+            .await
+            .unwrap_or(false);
             if recovered {
                 let observed_version = show_connector(installation_id)
                     .ok()
                     .map(|record| record.manifest.version);
-                connector_lifecycles.complete_ready(
-                    operation,
-                    observed_version,
-                    connector_processes.managed_pid(installation_id).await,
-                    "升级失败，已恢复原运行版本",
-                )?;
+                connector_lifecycles
+                    .complete_ready(
+                        operation,
+                        observed_version,
+                        connector_processes.managed_pid(installation_id).await,
+                        "升级失败，已恢复原运行版本",
+                    )
+                    .at_stage(ConnectorInstallStage::CompleteLifecycle)?;
+                failure.restored_previous = true;
             } else {
-                connector_lifecycles.fail(operation, &error)?;
+                connector_lifecycles
+                    .fail(operation, &failure.error)
+                    .at_stage(ConnectorInstallStage::CompleteLifecycle)?;
             }
-            Err(error)
+            Err(failure)
         }
     }
 }
