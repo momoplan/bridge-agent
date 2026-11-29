@@ -75,8 +75,8 @@
             .map(PathBuf::from)
             .unwrap();
         assert!(
-            !token_path.exists(),
-            "install must not prepare Connector runtime credentials"
+            token_path.is_file(),
+            "install must issue the installation's asset upload credential"
         );
         assert!(!config
             .services
@@ -85,6 +85,72 @@
 
         prepare_installed_connector_runtime(&config_path, "com.baijimu.connector.inline").unwrap();
         assert!(token_path.is_file());
+    }
+
+    fn write_unstarted_connector_fixture(root: &Path, app_id: &str) -> PathBuf {
+        let source = root.join(app_id);
+        fs::create_dir_all(&source).unwrap();
+        let mut document = test_manifest_with_command(
+            app_id,
+            "Unstarted Connector",
+            "0.1.0",
+            "connector-test",
+            &["start"],
+        );
+        document["runtime"]["startPolicy"] = json!("manual");
+        fs::write(
+            source.join(CONNECTOR_MANIFEST_FILE),
+            serde_json::to_string_pretty(&document).unwrap(),
+        )
+        .unwrap();
+        source
+    }
+
+    #[test]
+    fn first_install_declares_capabilities_before_the_app_is_started() {
+        let dir = tempdir().unwrap();
+        let _env = connector_test_env(dir.path().join("connectors"));
+        let config_path = dir.path().join("agent-config.json");
+        save_config(&config_path, &AgentConfig::example()).unwrap();
+        let app_id = "com.baijimu.connector.first-install";
+        let source = write_unstarted_connector_fixture(dir.path(), app_id);
+        assert!(!connector_data_dir(app_id).unwrap().exists());
+
+        install_connector_from_path(&source, &config_path, false).unwrap();
+
+        let management_token = connector_management_token_path(app_id).unwrap();
+        assert!(management_token.is_file());
+        assert!(connector_event_token_path(app_id).unwrap().is_file());
+        #[cfg(unix)]
+        assert_eq!(
+            fs::metadata(&management_token).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let config = load_config(&config_path).unwrap();
+        let registry = crate::services::ServiceRegistry::from_config(&config, dir.path()).unwrap();
+        assert!(registry
+            .local_app_definitions()
+            .iter()
+            .any(|app| app.app_id == app_id));
+    }
+
+    #[test]
+    fn catalog_sync_issues_credentials_missing_from_an_unstarted_installation() {
+        let dir = tempdir().unwrap();
+        let _env = connector_test_env(dir.path().join("connectors"));
+        let config_path = dir.path().join("agent-config.json");
+        save_config(&config_path, &AgentConfig::example()).unwrap();
+        let app_id = "com.baijimu.connector.unstarted";
+        let source = write_unstarted_connector_fixture(dir.path(), app_id);
+        install_connector_from_path(&source, &config_path, false).unwrap();
+        // Hosts before 0.26.1 recorded first installs without issuing credentials.
+        fs::remove_dir_all(connector_data_dir(app_id).unwrap()).unwrap();
+
+        sync_installed_connectors(&config_path).unwrap();
+
+        assert!(connector_management_token_path(app_id).unwrap().is_file());
+        let config = load_config(&config_path).unwrap();
+        crate::services::ServiceRegistry::from_config(&config, dir.path()).unwrap();
     }
 
     #[test]

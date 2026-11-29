@@ -26,7 +26,7 @@ fn resolve_installed_start_commands(
         );
     }
     let (event_token_path, local_app_token_path, asset_upload_token_path) =
-        prepare_connector_runtime_paths(manifest, installation_id, &data_dir, runtime_preparation)?;
+        ensure_connector_installation_credentials(manifest, installation_id, &data_dir)?;
     let package_bins = read_package_bins(package_path)?;
     let python_scripts = read_python_project_scripts(package_path)?;
     let python_env = if python_scripts.is_empty() {
@@ -64,42 +64,29 @@ fn resolve_installed_start_commands(
     Ok(())
 }
 
-fn prepare_connector_runtime_paths(
+/// Creates the installation-scoped data directory and host-issued credentials.
+///
+/// These credentials belong to the installation, not to a started process: the
+/// capability directory authorizes every declared local app call with them as soon
+/// as the app is installed. Only runtime environment discovery is deferred to start.
+fn ensure_connector_installation_credentials(
     manifest: &ConnectorManifest,
     installation_id: &str,
     data_dir: &Path,
-    runtime_preparation: ConnectorRuntimePreparation,
 ) -> Result<(PathBuf, PathBuf, Option<PathBuf>)> {
-    let prepare = runtime_preparation == ConnectorRuntimePreparation::Prepare;
-    if prepare {
-        fs::create_dir_all(data_dir).with_context(|| {
-            format!(
-                "failed to create connector data directory {}",
-                data_dir.display()
-            )
-        })?;
-        #[cfg(unix)]
-        fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700))?;
-    }
-    let event_token_path = if prepare {
-        ensure_connector_event_token(installation_id)?
-    } else {
-        connector_event_token_path(installation_id)?
-    };
-    let local_app_token_path = if prepare {
-        ensure_connector_management_token(installation_id)?
-    } else {
-        connector_management_token_path(installation_id)?
-    };
+    fs::create_dir_all(data_dir).with_context(|| {
+        format!(
+            "failed to create connector data directory {}",
+            data_dir.display()
+        )
+    })?;
+    #[cfg(unix)]
+    fs::set_permissions(data_dir, fs::Permissions::from_mode(0o700))?;
+    let event_token_path = ensure_connector_event_token(installation_id)?;
+    let local_app_token_path = ensure_connector_management_token(installation_id)?;
     let asset_upload_token_path =
         connector_permission_is_active(manifest, CONNECTOR_ASSET_UPLOAD_PERMISSION)
-            .then(|| {
-                if prepare {
-                    ensure_connector_asset_upload_token(installation_id)
-                } else {
-                    connector_asset_upload_token_path(installation_id)
-                }
-            })
+            .then(|| ensure_connector_asset_upload_token(installation_id))
             .transpose()?;
     Ok((
         event_token_path,
