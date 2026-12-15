@@ -33,6 +33,47 @@ fn market_host_compatibility_checks_version_and_capabilities() {
 }
 
 #[test]
+fn market_host_compatibility_accepts_stream_and_upload_and_reports_only_unknowns() {
+    let mut manifest = serde_json::json!({
+        "notificationStream": {"path": "/streams/notifications"},
+        "hostRequirements": {
+            "capabilities": ["connector.notification-stream.v1", "connector.asset-upload.v1"]
+        }
+    });
+    let accepted = market_host_compatibility(&manifest, None);
+    assert!(accepted.compatible, "{:?}", accepted.message);
+    assert!(accepted.missing_capabilities.is_empty());
+    assert!(accepted.message.is_none());
+
+    manifest["hostRequirements"]["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!("connector.unknown.v1"));
+    let blocked = market_host_compatibility(&manifest, None);
+    assert!(!blocked.compatible);
+    assert_eq!(blocked.missing_capabilities, ["connector.unknown.v1"]);
+}
+
+#[test]
+fn market_host_compatibility_respects_server_requirements_and_rejection() {
+    let manifest = serde_json::json!({});
+    let mut server = RawMarketHostCompatibility {
+        compatible: true,
+        message: None,
+        minimum_host_version: None,
+        required_capabilities: vec!["connector.notification-stream.v1".to_string()],
+        missing_capabilities: vec![],
+    };
+    assert!(market_host_compatibility(&manifest, Some(&server)).compatible);
+
+    server.compatible = false;
+    server.message = Some("服务端判定不兼容".to_string());
+    let blocked = market_host_compatibility(&manifest, Some(&server));
+    assert!(!blocked.compatible);
+    assert_eq!(blocked.message, server.message);
+}
+
+#[test]
 fn config_for_ui_redacts_relay_credentials_and_reports_status() {
     let mut config = AgentConfig::example();
     config.relay.token = "relay-secret".to_string();

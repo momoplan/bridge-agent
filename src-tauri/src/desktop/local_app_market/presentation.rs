@@ -234,15 +234,8 @@ pub(super) fn market_host_compatibility(
         (Some(_), None) => false,
         (None, _) => true,
     };
-    let supported_capabilities = LOCAL_APP_HOST_CAPABILITIES
-        .iter()
-        .copied()
-        .collect::<HashSet<_>>();
-    let missing_host_capabilities = required_capabilities
-        .iter()
-        .filter(|capability| !supported_capabilities.contains(capability.as_str()))
-        .cloned()
-        .collect::<Vec<_>>();
+    let missing_host_capabilities =
+        bridge_agent::connector::missing_host_capabilities(&required_capabilities);
     let locally_compatible = version_compatible && missing_host_capabilities.is_empty();
     let compatible = locally_compatible && server.is_none_or(|value| value.compatible);
     let message = if compatible {
