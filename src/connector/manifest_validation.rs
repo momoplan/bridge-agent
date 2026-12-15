@@ -115,6 +115,15 @@ fn validate_host_managed_runtime(
     Ok(())
 }
 
+/// Shared by market compatibility checks and package installation.
+pub fn missing_host_capabilities(required: &[String]) -> Vec<String> {
+    required
+        .iter()
+        .filter(|capability| !CONNECTOR_HOST_CAPABILITIES.contains(&capability.as_str()))
+        .cloned()
+        .collect()
+}
+
 fn validate_host_requirements(requirements: Option<&ConnectorHostRequirements>) -> Result<()> {
     let Some(requirements) = requirements else {
         return Ok(());
@@ -141,13 +150,7 @@ fn validate_host_requirements(requirements: Option<&ConnectorHostRequirements>) 
     {
         bail!("connector hostRequirements.capabilities must contain non-empty names");
     }
-    let supported = CONNECTOR_HOST_CAPABILITIES.iter().copied().collect::<BTreeSet<_>>();
-    let missing = requirements
-        .capabilities
-        .iter()
-        .filter(|capability| !supported.contains(capability.as_str()))
-        .cloned()
-        .collect::<Vec<_>>();
+    let missing = missing_host_capabilities(&requirements.capabilities);
     if !missing.is_empty() {
         bail!("当前百积木客户端缺少 Connector 所需能力：{}，请先升级客户端", missing.join("、"));
     }

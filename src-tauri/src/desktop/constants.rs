@@ -18,20 +18,6 @@ pub(super) const FRONTEND_HEARTBEAT_STALE_AFTER: Duration = Duration::from_secs(
 pub(super) const FRONTEND_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const FRONTEND_UNRESPONSIVE_DETAIL: &str =
     "客户端界面长时间未响应。您仍可通过系统窗口检查并安装官方更新，也可从系统托盘打开启动日志。";
-pub(super) const HOST_CAPABILITY_CONNECTOR_SETUP_V1: &str = "connector.setup.v1";
-pub(super) const HOST_CAPABILITY_CONNECTOR_PROCESS_HOST_MANAGED_V1: &str =
-    "connector.process.host-managed.v1";
-pub(super) const HOST_CAPABILITY_CONNECTOR_MANAGED_TOOL_DEPENDENCIES_V1: &str =
-    "connector.managed-tool-dependencies.v1";
-pub(super) const HOST_CAPABILITY_CONNECTOR_PRESENTATION_ICON_V1: &str =
-    "connector.presentation.icon.v1";
-pub(super) const LOCAL_APP_HOST_CAPABILITIES: &[&str] = &[
-    bridge_agent::event_delivery::LOCAL_EVENT_HANDOFF_CAPABILITY,
-    HOST_CAPABILITY_CONNECTOR_SETUP_V1,
-    HOST_CAPABILITY_CONNECTOR_PROCESS_HOST_MANAGED_V1,
-    HOST_CAPABILITY_CONNECTOR_MANAGED_TOOL_DEPENDENCIES_V1,
-    HOST_CAPABILITY_CONNECTOR_PRESENTATION_ICON_V1,
-];
 pub(super) const STARTUP_UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(12);
 pub(super) const STARTUP_UPDATE_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(3);
 pub(super) const STARTUP_UPDATE_RETRY_DELAYS: &[Duration] = &[
