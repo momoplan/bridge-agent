@@ -1,4 +1,4 @@
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -19,12 +19,22 @@ try {
   for (const [name, artifacts] of [["previous", baseline.artifacts], ["current", listing.frozenVersion.content.manifest.artifacts]]) {
     const artifact = artifacts.find((item) => item.platform === process.platform && item.arch === "x86_64");
     if (!artifact) throw new Error(`Missing ${name} Linux artifact`);
-    const response = await fetch(artifact.source, { signal: AbortSignal.timeout(120_000), redirect: "error" });
-    if (!response.ok) throw new Error(`${name} download failed: ${response.status}`);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    const checksum = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+    const archive = join(directory, `${name}.zip`);
+    // Apply the fixture deadline to TCP/TLS setup as well as the body.
+    // Node fetch otherwise gives up on connect after only ten seconds.
+    const download = spawnSync("curl", [
+      "--disable", "--silent", "--show-error", "--fail", "--proto", "=https",
+      "--max-time", "120", "--output", archive,
+      "--write-out", "%{http_code} dns=%{time_namelookup} tcp=%{time_connect} tls=%{time_appconnect} total=%{time_total}",
+      "--url", artifact.source,
+    ], { encoding: "utf8", timeout: 125_000 });
+    if (download.error) throw download.error;
+    console.log(`${name} Linux release HTTP ${download.stdout}`);
+    if (download.status !== 0 || !download.stdout.startsWith("200 ")) {
+      throw new Error(`${name} download failed: ${download.stderr || download.stdout}`);
+    }
+    const checksum = `sha256:${createHash("sha256").update(readFileSync(archive)).digest("hex")}`;
     if (checksum !== artifact.checksum) throw new Error(`${name} checksum mismatch`);
-    writeFileSync(join(directory, `${name}.zip`), bytes);
   }
   const result = spawnSync("cargo", ["test", "--locked", "--manifest-path", "src-tauri/Cargo.toml",
     "linux_cli_", "--", "--ignored", "--nocapture"], {
