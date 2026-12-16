@@ -271,7 +271,7 @@ export function createDesktopActions(state: AppControllerState, dependencies: De
       });
       setSavedServiceSignatures(config.services.map(serviceSignature));
       applyRuntimeSnapshot(snapshot);
-      setMessage(formatStartAgentMessage(snapshot));
+      setMessage(formatStartAgentMessage(snapshot, config));
       await refreshRuntime();
     } catch (err) {
       const conflict = readRuntimeConflict(err);

@@ -1,12 +1,13 @@
 // Test-only IPC fixture. Production bundles never import this module.
-export function installDesktopRuntime(options: { dnsError?: boolean; marketError?: boolean; installError?: boolean; configError?: boolean; crash?: boolean; authorized?: boolean; settingsSaveError?: boolean; autostartError?: boolean } = {}) {
+export function installDesktopRuntime(options: { dnsError?: boolean; marketError?: boolean; installError?: boolean; configError?: boolean; crash?: boolean; authorized?: boolean; identityIncomplete?: boolean; relayRejected?: boolean; authPoll?: "expired" | "authorized"; settingsSaveError?: boolean; autostartError?: boolean } = {}) {
   const calls: string[] = [];
   const callbacks = new Map<number, (value: unknown) => void>();
   let nextId = 0;
   const health = { revision: 1, safeMode: false, forcedSafeMode: false, consecutiveFailures: 0,
     frontendReady: false, startupLogPath: "test-startup.log",
     components: [{ id: "config_migration", label: "配置迁移", status: "ready" }] };
-  const runtime = { revision: 1, status: "stopped", last_event_at: 0, relay_registered: false };
+  const requiresAuth = options.authorized === false || options.identityIncomplete || options.relayRejected;
+  const runtime = { revision: 1, status: requiresAuth ? "authorization_required" : "stopped", last_event_at: 0, relay_registered: false };
   const update = { currentVersion: "1.0.0", latestVersion: "1.0.1", updateAvailable: true,
     forceUpdateRequired: false, autoDownloadAvailable: true, currentTarget: "test" };
   const connector = { appId: "fixture-app", name: "测试应用", description: "启动测试", version: "1.0.0",
@@ -19,7 +20,10 @@ export function installDesktopRuntime(options: { dnsError?: boolean; marketError
       log_file_enabled: true, log_file_dir: null, log_file_max_bytes: 5242880, log_file_max_files: 5,
       event_server_enabled: true, event_server_bind: "127.0.0.1:18081", event_delivery: { automatic_cleanup: true,
         retention_days: 7, capacity_bytes: 104857600, diagnostic_retention_days: 7 } },
-    credential_status: { relay_token_configured: options.authorized !== false },
+    credential_status: {
+      relay_token_configured: options.authorized !== false,
+      device_identity: options.authorized === false ? "unconfigured" : options.identityIncomplete ? "incomplete" : "configured"
+    },
     services: ["computer", "shell"].map((name) => ({ name, description: name, enabled: true, methods: [] })),
     local_apps: [{ appId: connector.appId, name: connector.name, version: connector.version,
       description: "测试", enabled: true, methods: [], events: [] }]
@@ -69,6 +73,16 @@ export function installDesktopRuntime(options: { dnsError?: boolean; marketError
               (config as unknown as Record<string, Record<string, unknown>>)[group][key] = value;
             }
             return { config, config_path: "fixture.json", manifest_preview: "{}", runtime };
+          case "start_browser_auth":
+            return { userCode: "ABC-123", deviceCode: "device", verificationUriComplete: "https://example.test/activate", interval: 1 };
+          case "poll_browser_auth":
+            if (options.authPoll === "authorized") {
+              config.platform.workspace_id = 42;
+              config.credential_status = { device_identity: "configured", relay_token_configured: true };
+              Object.assign(runtime, { revision: 2, status: "online" });
+              return { status: "authorized", config, runtime };
+            }
+            return { status: options.authPoll ?? "pending", message: "授权请求已过期" };
           case "load_config":
             if (options.configError) throw new Error("配置读取失败（故障注入）");
             return { config, config_path: "fixture.json", manifest_preview: "{}", runtime };

@@ -18,7 +18,7 @@ import { clientWarn } from "./client-logger";
 
 
 
-import { deriveDeviceAuthorizationState, deviceAuthorizationLocksCapabilities } from "./device-authorization-state";
+import { authorizationActions, authorizationLabels, deriveDeviceAuthorizationState, deviceAuthorizationLocksCapabilities } from "./device-authorization-state";
 
 import { latestLocalAppInstallTasks, shouldShowLocalAppInstallTask } from "./local-app-install-tasks";
 
@@ -74,23 +74,18 @@ export function useAppController() {
     return installableMarketConnectors.filter((app) => matchesMarketAppQuery(app, query));
   }, [installableMarketConnectors, marketAppQuery]);
 
-  const authorizationState = useMemo(() => deriveDeviceAuthorizationState({
-    workspaceId: config?.platform.workspace_id ?? "",
-    relayTokenConfigured: config?.credential_status.relay_token_configured ?? false,
+  const authorizationState = config ? deriveDeviceAuthorizationState({
+    workspaceId: config.platform.workspace_id,
+    credentials: config.credential_status,
     runtimeStatus: runtime?.status,
-    authorizationPending: browserAuth != null
-  }), [browserAuth, config, runtime?.status]);
+    authorizationPending: browserAuth != null,
+    requestExpired: appState.requestExpired
+  }) : "unauthorized";
   const needsAuthorization = deviceAuthorizationLocksCapabilities(authorizationState);
 
   const statusLabel = useMemo(() => {
-    if (authorizationState === "unauthorized") {
-      return "未授权";
-    }
-    if (authorizationState === "authorizing") {
-      return "授权中";
-    }
-    if (authorizationState === "reauthorization_required") {
-      return "需重新授权";
+    if (authorizationState !== "authorized") {
+      return authorizationLabels[authorizationState];
     }
     if (!runtime) {
       return "未加载";
@@ -101,7 +96,7 @@ export function useAppController() {
       connecting: "连接中",
       online: "在线",
       backoff: "重连等待",
-      authorization_required: "需重新授权",
+      authorization_required: "需要授权",
       update_required: "需要升级",
       stopping: "停止中"
     };
@@ -120,10 +115,8 @@ export function useAppController() {
       runtime.status !== "stopped" &&
       runtime.status !== "stopping"
   );
-  const startActionLabel = needsAuthorization
-    ? browserAuth
-      ? "授权中"
-      : "去授权"
+  const startActionLabel = authorizationState !== "authorized"
+    ? authorizationActions[authorizationState]
     : !runtime
       ? "启动"
       : startActionLocked

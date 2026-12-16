@@ -212,6 +212,11 @@ export interface ServiceConfig {
   methods: MethodConfig[];
 }
 
+export interface CredentialStatus {
+  relay_token_configured: boolean;
+  device_identity: "unconfigured" | "incomplete" | "configured";
+}
+
 export interface AgentConfig {
   platform: PlatformConfig;
   upload: UploadConfig;
@@ -220,9 +225,7 @@ export interface AgentConfig {
   runtime: RuntimeConfig;
   services: ServiceConfig[];
   local_apps: LocalAppConfig[];
-  credential_status?: {
-    relay_token_configured: boolean;
-  };
+  credential_status: CredentialStatus;
 }
 
 export interface LocalAppConfig {

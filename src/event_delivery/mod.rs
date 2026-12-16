@@ -49,6 +49,27 @@ impl StoragePolicy {
     }
 }
 
+/// Local identity readiness, independent of the outcome of Relay registration.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceIdentityStatus {
+    Unconfigured,
+    Incomplete,
+    Configured,
+}
+
+impl DeviceIdentityStatus {
+    pub fn from_config(config: &crate::AgentConfig) -> Self {
+        if QueueIdentity::from_authorized_config(config).is_some() {
+            Self::Configured
+        } else if config.platform.workspace_id.is_none() && config.relay.token.trim().is_empty() {
+            Self::Unconfigured
+        } else {
+            Self::Incomplete
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct QueueIdentity {
     pub environment: String,

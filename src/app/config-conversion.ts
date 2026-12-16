@@ -24,14 +24,11 @@ export function toUiConfig(config: AgentConfig): UiAgentConfig {
     runtime: config.runtime,
     services: config.services.map(toUiService),
     local_apps: config.local_apps ?? [],
-    credential_status: {
-      relay_token_configured:
-        config.credential_status?.relay_token_configured === true || Boolean(config.relay.token.trim())
-    }
+    credential_status: { ...config.credential_status }
   };
 }
 
-export function fromUiConfig(config: UiAgentConfig): AgentConfig {
+export function fromUiConfig(config: UiAgentConfig): Omit<AgentConfig, "credential_status"> {
   return {
     platform: {
       environment_key: config.platform.environment_key,

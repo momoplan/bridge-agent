@@ -1,4 +1,4 @@
-import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -16,15 +16,23 @@ if (JSON.stringify(current.source) !== JSON.stringify(listing.frozenVersion.sour
     || current.listingId !== listing.listingId) throw new Error("Upgrade fixture differs from bundled release");
 const directory = mkdtempSync(join(tmpdir(), "baijimu-linux-cli-upgrade-"));
 try {
-  for (const [name, artifacts] of [["previous", baseline.artifacts], ["current", listing.frozenVersion.content.manifest.artifacts]]) {
+  const releases = [
+    ["previous", baseline.version, baseline.artifacts],
+    ["current", listing.frozenVersion.source.version, listing.frozenVersion.content.manifest.artifacts],
+  ];
+  for (const [name, version, artifacts] of releases) {
     const artifact = artifacts.find((item) => item.platform === process.platform && item.arch === "x86_64");
     if (!artifact) throw new Error(`Missing ${name} Linux artifact`);
-    const response = await fetch(artifact.source, { signal: AbortSignal.timeout(120_000), redirect: "error" });
-    if (!response.ok) throw new Error(`${name} download failed: ${response.status}`);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    const checksum = `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+    const asset = `baijimu-cli-${version}-linux-x64.zip`;
+    const archive = join(directory, asset);
+    const download = spawnSync("bash", [
+      join(root, "tools/baijimu-cli/download-release-asset.sh"),
+      version, artifact.checksum.replace(/^sha256:/, ""), asset, directory, "--market-origin", artifact.source,
+    ], { stdio: "inherit", timeout: 300_000 });
+    if (download.status !== 0) throw download.error ?? new Error(`${name} download failed: ${download.status}`);
+    const checksum = `sha256:${createHash("sha256").update(readFileSync(archive)).digest("hex")}`;
     if (checksum !== artifact.checksum) throw new Error(`${name} checksum mismatch`);
-    writeFileSync(join(directory, `${name}.zip`), bytes);
+    renameSync(archive, join(directory, `${name}.zip`));
   }
   const result = spawnSync("cargo", ["test", "--locked", "--manifest-path", "src-tauri/Cargo.toml",
     "linux_cli_", "--", "--ignored", "--nocapture"], {

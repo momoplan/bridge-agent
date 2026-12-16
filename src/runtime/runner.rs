@@ -69,7 +69,7 @@ impl RuntimeRunner {
     ) -> Result<()> {
         self.update_snapshot(
             RuntimeStatus::AuthorizationRequired,
-            Some("设备身份不完整，请完成浏览器授权；本地控制服务仍可用".into()),
+            local_authorization_error(&self.config),
             self.config.relay.agent_id.clone(), self.config.relay.url.clone(), self.config_path.clone(),
         ).await;
         while !*shutdown_rx.borrow() {

@@ -6,14 +6,14 @@ import { Card, InfoRow } from "./ui-primitives";
 import type { AppUpdateCheckState, AppUpdateProgress, AppUpdateStatus, AppVersionInfo, DetailPanel, LogEntry, RuntimeSnapshot, UiAgentConfig } from "./types";
 
 interface DetailPanelContentProps {
-  activeDetailPanel: DetailPanel; appUpdate: AppUpdateStatus | null; appUpdateCheckState: AppUpdateCheckState; appUpdateProgress: AppUpdateProgress | null; appUpdateStatusLabel: string; appUpdateTone: "normal" | "warning" | "danger"; appVersion: AppVersionInfo | null; appVersionLabel: string; checkAppUpdate: (showLatestMessage?: boolean) => Promise<AppUpdateStatus | null>; clearLogs: () => Promise<void>; config: UiAgentConfig | null; configPath: string; filteredLogs: LogEntry[]; installAppUpdate: (update?: AppUpdateStatus | null) => Promise<void>; logServiceFilter: string; logServiceOptions: string[]; manifestPreview: string; needsAuthorization: boolean; openAppUninstaller: () => Promise<void>; openAppUpdateReleasePage: (update: AppUpdateStatus) => Promise<void>; renderAppUpdateProgress: () => ReactNode; renderLogMetadata: (entry: LogEntry) => ReactNode; runtime: RuntimeSnapshot | null; setLogServiceFilter: Dispatch<SetStateAction<string>>; statusLabel: string; updateBusy: boolean;
+  activeDetailPanel: DetailPanel; appUpdate: AppUpdateStatus | null; appUpdateCheckState: AppUpdateCheckState; appUpdateProgress: AppUpdateProgress | null; appUpdateStatusLabel: string; appUpdateTone: "normal" | "warning" | "danger"; appVersion: AppVersionInfo | null; appVersionLabel: string; checkAppUpdate: (showLatestMessage?: boolean) => Promise<AppUpdateStatus | null>; clearLogs: () => Promise<void>; config: UiAgentConfig | null; configPath: string; filteredLogs: LogEntry[]; installAppUpdate: (update?: AppUpdateStatus | null) => Promise<void>; logServiceFilter: string; logServiceOptions: string[]; manifestPreview: string; openAppUninstaller: () => Promise<void>; openAppUpdateReleasePage: (update: AppUpdateStatus) => Promise<void>; renderAppUpdateProgress: () => ReactNode; renderLogMetadata: (entry: LogEntry) => ReactNode; runtime: RuntimeSnapshot | null; setLogServiceFilter: Dispatch<SetStateAction<string>>; statusLabel: string; updateBusy: boolean;
 }
 interface DiagnosticsPageProps { activeDetailPanel: DetailPanel; busy: boolean; refreshAll: () => Promise<void>; refreshing: boolean; renderDetailPanel: () => ReactNode; resetExampleConfig: () => Promise<void>; setActiveDetailPanel: Dispatch<SetStateAction<DetailPanel>>; }
 
 interface ToastStackProps { error: string; message: string; setError: Dispatch<SetStateAction<string>>; setMessage: Dispatch<SetStateAction<string>>; }
 
 export function DetailPanelContent(props: DetailPanelContentProps) {
-  const { activeDetailPanel, appUpdate, appUpdateCheckState, appUpdateProgress, appUpdateStatusLabel, appUpdateTone, appVersion, appVersionLabel, checkAppUpdate, clearLogs, config, configPath, filteredLogs, installAppUpdate, logServiceFilter, logServiceOptions, manifestPreview, needsAuthorization, openAppUninstaller, openAppUpdateReleasePage, renderAppUpdateProgress, renderLogMetadata, runtime, setLogServiceFilter, statusLabel, updateBusy } = props;
+  const { activeDetailPanel, appUpdate, appUpdateCheckState, appUpdateProgress, appUpdateStatusLabel, appUpdateTone, appVersion, appVersionLabel, checkAppUpdate, clearLogs, config, configPath, filteredLogs, installAppUpdate, logServiceFilter, logServiceOptions, manifestPreview, openAppUninstaller, openAppUpdateReleasePage, renderAppUpdateProgress, renderLogMetadata, runtime, setLogServiceFilter, statusLabel, updateBusy } = props;
     if (!config) {
       return <div />;
     }
@@ -119,8 +119,8 @@ export function DetailPanelContent(props: DetailPanelContentProps) {
           <InfoRow label="配置文件" value={configPath} />
           <InfoRow
             label="最近错误"
-            value={needsAuthorization ? "无" : runtime?.last_error || "无"}
-            tone={!needsAuthorization && runtime?.last_error ? "danger" : "normal"}
+            value={runtime?.last_error || "无"}
+            tone={runtime?.last_error ? "danger" : "normal"}
           />
         </div>
       </Card>
