@@ -15,20 +15,23 @@ release_base_url="${BAIJIMU_CLI_RELEASE_BASE_URL:-${release_cdn}}"
 source_url="${release_base_url}/v${pinned_cli_version}/${expected_sha256}/${asset_name}"
 fallback_base_url="${BAIJIMU_CLI_RELEASE_FALLBACK_BASE_URL:-${release_origin}}"
 fallback_url="${fallback_base_url}/v${pinned_cli_version}/${expected_sha256}/${asset_name}"
-options=(--disable -fsSL)
-if [[ $# == 5 ]]; then
+if [[ $# == 6 && "$5" == --market-origin ]]; then
   # Upgrade acceptance pins the exact market URL and forbids redirects.
-  [[ "$5" == "$source_url" && "$source_url" == https://* && "$fallback_url" == https://* ]] || {
+  [[ "$6" == "$source_url" && "$source_url" == https://* && "$fallback_url" == https://* ]] || {
     echo "Market artifact does not match the pinned release source" >&2
     exit 1
   }
-  options+=(--max-redirs 0 --proto '=https')
+  echo "Downloading ${asset_name} from the public OSS release origin" >&2
+  exec curl --disable -fsSL --max-redirs 0 --proto '=https' \
+    --retry 3 --retry-all-errors --retry-delay 3 --connect-timeout 15 --max-time 120 \
+    "${fallback_url}" -o "${temporary_dir}/${asset_name}"
 fi
-if ! curl "${options[@]}" --retry 3 --retry-all-errors --retry-delay 3 \
+[[ $# == 4 ]] || { echo "Unexpected download arguments" >&2; exit 1; }
+if ! curl -fsSL --retry 3 --retry-all-errors --retry-delay 3 \
   --connect-timeout 15 --max-time 600 \
   "${source_url}" -o "${temporary_dir}/${asset_name}"; then
   echo "Primary Baijimu CLI release download failed; retrying the immutable public OSS origin" >&2
-  curl "${options[@]}" --retry 6 --retry-all-errors --retry-delay 3 \
+  curl -fsSL --retry 6 --retry-all-errors --retry-delay 3 \
     --connect-timeout 15 --max-time 600 \
     "${fallback_url}" -o "${temporary_dir}/${asset_name}"
 fi

@@ -260,10 +260,30 @@ describe("bundled Baijimu CLI release provenance", () => {
     const fixture = createFixture();
     const checksum = readFileSync(fixture.checksumPath, "utf8").split(/\s+/)[0];
     const result = spawnSync("bash", [downloadScript, pinnedCliVersion, checksum,
-      basename(fixture.archivePath), fixture.root, "https://example.invalid/other.zip"],
+      basename(fixture.archivePath), fixture.assetsDirectory, "--market-origin", "https://example.invalid/other.zip"],
       { encoding: "utf8" });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("Market artifact does not match");
+  });
+
+  it.runIf(process.platform !== "win32")("uses only the public origin for the exact market object in Linux acceptance", () => {
+    const fixture = createFixture();
+    const checksum = readFileSync(fixture.checksumPath, "utf8").split(/\s+/)[0];
+    const asset = basename(fixture.archivePath);
+    const relativePath = `v${pinnedCliVersion}/${checksum}/${asset}`;
+    const curl = join(fixture.assetsDirectory, "curl");
+    writeFileSync(curl, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+    const result = spawnSync("bash", [downloadScript, pinnedCliVersion, checksum,
+      asset, fixture.assetsDirectory, "--market-origin", `https://cdn.example.test/${relativePath}`], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${fixture.assetsDirectory}:${process.env.PATH}`,
+        BAIJIMU_CLI_RELEASE_BASE_URL: "https://cdn.example.test",
+        BAIJIMU_CLI_RELEASE_FALLBACK_BASE_URL: "https://origin.example.test" },
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.split("\n").filter((arg) => arg.startsWith("https://")))
+      .toEqual([`https://origin.example.test/${relativePath}`]);
+    expect(result.stdout).toContain("--max-redirs\n0");
   });
 
   it("downloads the pinned OSS asset with an immutable release fallback", () => {

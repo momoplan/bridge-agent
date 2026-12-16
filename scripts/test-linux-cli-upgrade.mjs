@@ -27,7 +27,7 @@ try {
     const archive = join(directory, asset);
     const download = spawnSync("bash", [
       join(root, "tools/baijimu-cli/download-release-asset.sh"),
-      version, artifact.checksum.replace(/^sha256:/, ""), asset, directory, artifact.source,
+      version, artifact.checksum.replace(/^sha256:/, ""), asset, directory, "--market-origin", artifact.source,
     ], { stdio: "inherit", timeout: 300_000 });
     if (download.status !== 0) throw download.error ?? new Error(`${name} download failed: ${download.status}`);
     const checksum = `sha256:${createHash("sha256").update(readFileSync(archive)).digest("hex")}`;
