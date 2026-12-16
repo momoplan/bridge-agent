@@ -1,4 +1,4 @@
-import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -16,25 +16,23 @@ if (JSON.stringify(current.source) !== JSON.stringify(listing.frozenVersion.sour
     || current.listingId !== listing.listingId) throw new Error("Upgrade fixture differs from bundled release");
 const directory = mkdtempSync(join(tmpdir(), "baijimu-linux-cli-upgrade-"));
 try {
-  for (const [name, artifacts] of [["previous", baseline.artifacts], ["current", listing.frozenVersion.content.manifest.artifacts]]) {
+  const releases = [
+    ["previous", baseline.version, baseline.artifacts],
+    ["current", listing.frozenVersion.source.version, listing.frozenVersion.content.manifest.artifacts],
+  ];
+  for (const [name, version, artifacts] of releases) {
     const artifact = artifacts.find((item) => item.platform === process.platform && item.arch === "x86_64");
     if (!artifact) throw new Error(`Missing ${name} Linux artifact`);
-    const archive = join(directory, `${name}.zip`);
-    // Apply the fixture deadline to TCP/TLS setup as well as the body.
-    // Node fetch otherwise gives up on connect after only ten seconds.
-    const download = spawnSync("curl", [
-      "--disable", "--silent", "--show-error", "--fail", "--proto", "=https",
-      "--max-time", "120", "--output", archive,
-      "--write-out", "%{http_code} dns=%{time_namelookup} tcp=%{time_connect} tls=%{time_appconnect} total=%{time_total}",
-      "--url", artifact.source,
-    ], { encoding: "utf8", timeout: 125_000 });
-    if (download.error) throw download.error;
-    console.log(`${name} Linux release HTTP ${download.stdout}`);
-    if (download.status !== 0 || !download.stdout.startsWith("200 ")) {
-      throw new Error(`${name} download failed: ${download.stderr || download.stdout}`);
-    }
+    const asset = `baijimu-cli-${version}-linux-x64.zip`;
+    const archive = join(directory, asset);
+    const download = spawnSync("bash", [
+      join(root, "tools/baijimu-cli/download-release-asset.sh"),
+      version, artifact.checksum.replace(/^sha256:/, ""), asset, directory, artifact.source,
+    ], { stdio: "inherit", timeout: 300_000 });
+    if (download.status !== 0) throw download.error ?? new Error(`${name} download failed: ${download.status}`);
     const checksum = `sha256:${createHash("sha256").update(readFileSync(archive)).digest("hex")}`;
     if (checksum !== artifact.checksum) throw new Error(`${name} checksum mismatch`);
+    renameSync(archive, join(directory, `${name}.zip`));
   }
   const result = spawnSync("cargo", ["test", "--locked", "--manifest-path", "src-tauri/Cargo.toml",
     "linux_cli_", "--", "--ignored", "--nocapture"], {
