@@ -1,5 +1,5 @@
 import type { InstallSource } from "../market-identity";
-import type { ComputerAction, LocalAppConfig, MethodConfig, RelayConfig, RuntimeConfig } from "./runtime";
+import type { CredentialStatus, ComputerAction, LocalAppConfig, MethodConfig, RelayConfig, RuntimeConfig } from "./runtime";
 import type { UpdateDatabaseContract, UpdateEventContract, UpdateMethodContract } from "../../local-app-updates";
 
 export interface DesktopPermissionStatus {
@@ -216,7 +216,5 @@ export interface UiAgentConfig {
   runtime: RuntimeConfig;
   services: UiServiceConfig[];
   local_apps: LocalAppConfig[];
-  credential_status: {
-    relay_token_configured: boolean;
-  };
+  credential_status: CredentialStatus;
 }

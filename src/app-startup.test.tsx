@@ -71,9 +71,43 @@ describe("complete desktop startup and independent recovery", () => {
     expect(root.textContent).toContain("测试 CLI 的市场版本信息已刷新");
     expect(fixture.calls).not.toContain("install_baijimu_cli_update");
   });
-  it("keeps an unregistered device usable for authorization", async () => {
-    await start({ authorized: false });
-    expect(document.getElementById("root")!.textContent).toContain("设备尚未授权");
+  it.each([
+    [{ authorized: false }, "欢迎使用百积木，请授权这台设备", "未授权", "去授权"],
+    [{ identityIncomplete: true }, "设备授权信息不完整", "授权信息不完整", "去授权"],
+    [{ relayRejected: true }, "需要重新授权这台设备", "需重新授权", "重新授权"]
+  ] as const)("shows the correct gate and status for %j", async (options, title, label, action) => {
+    await start(options);
+    const root = document.getElementById("root")!;
+    expect(root.querySelector("#authorization-title")?.textContent).toBe(title);
+    expect(root.querySelector(".device-authorization-gate .primary")?.textContent).toBe(action);
+    expect(root.querySelector(".desktop-sidebar")?.textContent).toContain("Agent " + label);
+    expect(root.textContent?.includes("授权已失效")).toBe(action === "重新授权");
+    expect(root.querySelector(".local-app-card")).toBeNull();
+  });
+
+  it("discards an expired browser link and unlocks apps only after successful retry", async () => {
+    const fixture = await start({ authorized: false, authPoll: "expired" });
+    const root = document.getElementById("root")!;
+    const authorize = () => root.querySelector<HTMLButtonElement>(".device-authorization-gate .primary")!;
+    vi.useFakeTimers();
+    try {
+      await act(async () => { authorize().click(); });
+      expect(root.textContent).toContain("请在浏览器中完成设备授权");
+      expect(root.querySelector('input[aria-label="授权链接"]')).not.toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+      expect(root.textContent).toContain("本次授权请求已过期");
+      expect(root.querySelector('input[aria-label="授权链接"]')).toBeNull();
+      expect(root.textContent).not.toContain("ABC-123");
+      expect(authorize().textContent).toBe("重新发起授权");
+      fixture.options.authPoll = "authorized";
+      await act(async () => { authorize().click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+      expect(fixture.calls.filter((call) => call === "start_browser_auth")).toHaveLength(2);
+      expect(root.querySelector(".device-authorization-gate")).toBeNull();
+      expect(root.textContent).toContain("测试应用");
+    } finally {
+      vi.useRealTimers();
+    }
   });
   it("continues to render with DNS failure and nonempty config", async () => {
     await start({ dnsError: true });

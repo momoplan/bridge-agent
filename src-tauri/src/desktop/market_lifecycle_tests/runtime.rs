@@ -85,6 +85,24 @@ fn config_for_ui_redacts_relay_credentials_and_reports_status() {
     assert!(!value.to_string().contains("relay-secret"));
 }
 
+#[test]
+fn ui_identity_matches_runtime_admission_before_relay_connects() {
+    let mut config = AgentConfig::example();
+    let identity = |c: &AgentConfig| {
+        config_for_ui(c).unwrap()["credential_status"]["device_identity"].clone()
+    };
+    assert_eq!(identity(&config), "unconfigured");
+    config.platform.workspace_id = Some(42);
+    assert_eq!(identity(&config), "incomplete");
+    config.relay.token = "test-credential".into();
+    config.platform.environment_key = None;
+    assert_eq!(identity(&config), "incomplete");
+    config.platform.environment_key = Some("test".into());
+    assert_eq!(identity(&config), "configured");
+    config.relay.agent_id.clear();
+    assert_eq!(identity(&config), "incomplete");
+}
+
 fn registered_status(
     status: RegisteredServiceState,
     checked_at_ms: u64,

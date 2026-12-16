@@ -116,7 +116,7 @@ export function DesktopApplicationShell(props: DesktopApplicationShellProps) {
           relay={runtime?.relay_url ?? config.relay.url}
           lastEvent={runtime ? formatTime(runtime.last_event_at) : "-"}
           version={currentVersion}
-          lastError={needsAuthorization ? null : runtime?.last_error}
+          lastError={runtime?.last_error}
           authorizationState={authorizationState}
           onNavigate={navigateToPage}
         />

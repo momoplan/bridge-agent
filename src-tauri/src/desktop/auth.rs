@@ -29,7 +29,8 @@ pub(super) fn config_for_ui(config: &AgentConfig) -> Result<Value, String> {
     let mut value = serde_json::to_value(config).map_err(|err| err.to_string())?;
     value["relay"]["token"] = Value::String(String::new());
     value["credential_status"] = serde_json::json!({
-        "relay_token_configured": !config.relay.token.trim().is_empty()
+        "relay_token_configured": !config.relay.token.trim().is_empty(),
+        "device_identity": bridge_agent::event_delivery::DeviceIdentityStatus::from_config(config)
     });
     Ok(value)
 }

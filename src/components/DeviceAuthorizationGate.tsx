@@ -1,5 +1,5 @@
 import { Activity, ExternalLink, ShieldCheck } from "lucide-react";
-import type { DeviceAuthorizationState } from "../device-authorization-state";
+import { authorizationActions, type DeviceAuthorizationState } from "../device-authorization-state";
 
 export interface PendingBrowserAuthorization {
   userCode: string;
@@ -21,24 +21,30 @@ interface DeviceAuthorizationGateProps {
 const STATE_COPY = {
   unauthorized: {
     eyebrow: "设备尚未授权",
-    title: "授权后才能使用百积木本地能力",
-    description:
-      "当前设备没有工作区身份或 Relay 凭据。授权完成前不会启动 Agent，也不会开放应用安装、运行或工作区调用。",
-    action: "去授权"
+    title: "欢迎使用百积木，请授权这台设备",
+    description: "在浏览器中登录百积木并选择工作区。授权完成前不会开放应用安装、运行或工作区调用。"
+  },
+  identity_incomplete: {
+    eyebrow: "需要授权",
+    title: "设备授权信息不完整",
+    description: "请在浏览器中确认工作区并完成设备授权。"
+  },
+  request_expired: {
+    eyebrow: "授权未完成",
+    title: "本次授权请求已过期",
+    description: "请重新发起授权，在浏览器中使用新的授权链接。"
   },
   authorizing: {
     eyebrow: "正在授权",
     title: "请在浏览器中完成设备授权",
     description:
-      "客户端会持续轮询授权结果；只有平台返回有效工作区和设备凭据后，才会解除能力锁定并启动 Agent。",
-    action: "重新打开授权页"
+      "客户端会持续轮询授权结果；只有平台返回有效工作区和设备凭据后，才会解除能力锁定并启动 Agent。"
   },
   reauthorization_required: {
     eyebrow: "授权已失效",
     title: "需要重新授权这台设备",
     description:
-      "Relay 已拒绝当前设备凭据，自动重连已停止。重新授权会轮换凭据并恢复工作区连接。",
-    action: "重新授权"
+      "Relay 已拒绝当前设备凭据，自动重连已停止。重新授权会轮换凭据并恢复工作区连接。"
   }
 } as const;
 
@@ -98,7 +104,7 @@ export function DeviceAuthorizationGate({
         <div className="device-authorization-actions">
           <button className="primary" onClick={onAuthorize} disabled={busy}>
             <ShieldCheck size={15} aria-hidden="true" />
-            <span>{copy.action}</span>
+            <span>{authorizationActions[state]}</span>
           </button>
           <button className="secondary" onClick={onOpenDiagnostics}>
             <Activity size={15} aria-hidden="true" />

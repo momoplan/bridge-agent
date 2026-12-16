@@ -1,4 +1,5 @@
 import {
+  authorizationLabels,
   deriveDeviceAuthorizationState,
   deviceAuthorizationLocksCapabilities
 } from "../device-authorization-state";
@@ -390,17 +391,22 @@ export function needsBrowserAuthorization(
 ): boolean {
   return deviceAuthorizationLocksCapabilities(deriveDeviceAuthorizationState({
     workspaceId: config.platform.workspace_id,
-    relayTokenConfigured: config.credential_status.relay_token_configured,
+    credentials: config.credential_status,
     runtimeStatus: runtime?.status
   }));
 }
 
-export function formatStartAgentMessage(snapshot: RuntimeSnapshot): string {
+export function formatStartAgentMessage(snapshot: RuntimeSnapshot, config: UiAgentConfig): string {
+  const state = deriveDeviceAuthorizationState({
+    workspaceId: config.platform.workspace_id,
+    credentials: config.credential_status,
+    runtimeStatus: snapshot.status
+  });
+  if (state !== "authorized") return `Agent ${authorizationLabels[state]}`;
   const messages: Partial<Record<RuntimeStatus, string>> = {
     starting: "Agent 正在启动",
     connecting: "Agent 正在连接",
     backoff: "Agent 正在重连等待",
-    authorization_required: "Agent 需要重新授权",
     update_required: "当前版本已停止支持，需要先升级客户端",
     online: "Agent 已启动"
   };

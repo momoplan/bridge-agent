@@ -1,6 +1,6 @@
 #[tokio::test]
 async fn incomplete_identity_keeps_control_available_and_rejects_event_handoff() {
-    for missing in ["environment", "workspace", "credential"] {
+    for missing in ["fresh", "environment", "workspace", "credential"] {
         let dir = tempdir().unwrap();
         let path = dir.path().join("agent-config.json");
         let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -16,6 +16,10 @@ async fn incomplete_identity_keeps_control_available_and_rejects_event_handoff()
         config.runtime.log_file_dir = Some(dir.path().join("logs").display().to_string());
         config.services.clear();
         match missing {
+            "fresh" => {
+                config.platform.workspace_id = None;
+                config.relay.token.clear();
+            }
             "environment" => config.platform.environment_key = None,
             "workspace" => config.platform.workspace_id = None,
             "credential" => config.relay.token.clear(),
@@ -25,6 +29,7 @@ async fn incomplete_identity_keeps_control_available_and_rejects_event_handoff()
         let manager = AgentRuntimeManager::new();
         manager.start(config, &path).await.unwrap();
         wait_for_runtime_status(&manager, RuntimeStatus::AuthorizationRequired, 3).await.unwrap();
+        assert_eq!(manager.snapshot().await.last_error.is_some(), missing != "fresh");
         let client = reqwest::Client::new();
         wait_for_http_success(&client, &format!("http://{address}/healthz"), 3).await.unwrap();
         let response = client.post(format!("http://{address}/v1/local-app-events"))

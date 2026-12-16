@@ -20,7 +20,7 @@ function agentConfig(token = "relay-secret") {
     device: { name: "workstation", description: "", tags: [] },
     runtime: {},
     services: [],
-    credential_status: { relay_token_configured: true }
+    credential_status: { relay_token_configured: true, device_identity: "configured" }
   };
 }
 
@@ -37,6 +37,7 @@ describe("desktop credential boundary", () => {
     uiConfig.relay.token = "unexpected-ui-secret";
 
     expect(fromUiConfig(uiConfig).relay.token).toBe("");
+    expect(fromUiConfig(uiConfig)).not.toHaveProperty("credential_status");
   });
 
   it("uses secure credential status rather than a token value for authorization", () => {

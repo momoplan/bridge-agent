@@ -466,7 +466,7 @@ export function AppView({ controller }: { controller: ReturnType<typeof useAppCo
   }
 
   function renderDetailPanel() {
-    return <DetailPanelContent activeDetailPanel={activeDetailPanel} appUpdate={appUpdate} appUpdateCheckState={appUpdateCheckState} appUpdateProgress={appUpdateProgress} appUpdateStatusLabel={appUpdateStatusLabel} appUpdateTone={appUpdateTone} appVersion={appVersion} appVersionLabel={appVersionLabel} checkAppUpdate={checkAppUpdate} clearLogs={clearLogs} config={config} configPath={configPath} filteredLogs={filteredLogs} installAppUpdate={installAppUpdate} logServiceFilter={logServiceFilter} logServiceOptions={logServiceOptions} manifestPreview={manifestPreview} needsAuthorization={needsAuthorization} openAppUninstaller={openAppUninstaller} openAppUpdateReleasePage={openAppUpdateReleasePage} renderAppUpdateProgress={renderAppUpdateProgress} renderLogMetadata={renderLogMetadata} runtime={runtime} setLogServiceFilter={setLogServiceFilter} statusLabel={statusLabel} updateBusy={updateBusy} />;
+    return <DetailPanelContent activeDetailPanel={activeDetailPanel} appUpdate={appUpdate} appUpdateCheckState={appUpdateCheckState} appUpdateProgress={appUpdateProgress} appUpdateStatusLabel={appUpdateStatusLabel} appUpdateTone={appUpdateTone} appVersion={appVersion} appVersionLabel={appVersionLabel} checkAppUpdate={checkAppUpdate} clearLogs={clearLogs} config={config} configPath={configPath} filteredLogs={filteredLogs} installAppUpdate={installAppUpdate} logServiceFilter={logServiceFilter} logServiceOptions={logServiceOptions} manifestPreview={manifestPreview} openAppUninstaller={openAppUninstaller} openAppUpdateReleasePage={openAppUpdateReleasePage} renderAppUpdateProgress={renderAppUpdateProgress} renderLogMetadata={renderLogMetadata} runtime={runtime} setLogServiceFilter={setLogServiceFilter} statusLabel={statusLabel} updateBusy={updateBusy} />;
   }
 
   function renderDiagnosticsPage() {
@@ -474,7 +474,7 @@ export function AppView({ controller }: { controller: ReturnType<typeof useAppCo
   }
 
   function renderSettingsPage() {
-    return config ? <SettingsWorkspace config={config} configPath={configPath} leaveGuard={settingsLeaveGuard} onSaved={controller.applyConfigDocument} beginBrowserAuth={beginBrowserAuth} openExternalUrl={openExternalUrl} renderAbout={() => <DetailPanelContent {...{ appUpdate, appUpdateCheckState, appUpdateProgress, appUpdateStatusLabel, appUpdateTone, appVersion, appVersionLabel, checkAppUpdate, clearLogs, config, configPath, filteredLogs, installAppUpdate, logServiceFilter, logServiceOptions, manifestPreview, needsAuthorization, openAppUninstaller, openAppUpdateReleasePage, renderAppUpdateProgress, renderLogMetadata, runtime, setLogServiceFilter, statusLabel, updateBusy }} activeDetailPanel="system" />} /> : null;
+    return config ? <SettingsWorkspace config={config} configPath={configPath} leaveGuard={settingsLeaveGuard} onSaved={controller.applyConfigDocument} beginBrowserAuth={beginBrowserAuth} openExternalUrl={openExternalUrl} renderAbout={() => <DetailPanelContent {...{ appUpdate, appUpdateCheckState, appUpdateProgress, appUpdateStatusLabel, appUpdateTone, appVersion, appVersionLabel, checkAppUpdate, clearLogs, config, configPath, filteredLogs, installAppUpdate, logServiceFilter, logServiceOptions, manifestPreview, openAppUninstaller, openAppUpdateReleasePage, renderAppUpdateProgress, renderLogMetadata, runtime, setLogServiceFilter, statusLabel, updateBusy }} activeDetailPanel="system" />} /> : null;
   }
 
   function renderToastStack() {
@@ -512,7 +512,8 @@ export function AppView({ controller }: { controller: ReturnType<typeof useAppCo
           return;
         }
         if (result.status === "denied" || result.status === "expired") {
-          setBrowserAuth(null);
+          setBrowserAuth(result.status === "expired" ? "expired" : null);
+          setMessage("");
           setError(result.message);
           return;
         }

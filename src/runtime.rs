@@ -253,6 +253,12 @@ impl Default for ManagedState {
     }
 }
 
+fn local_authorization_error(config: &AgentConfig) -> Option<String> {
+    use crate::event_delivery::DeviceIdentityStatus;
+    (DeviceIdentityStatus::from_config(config) == DeviceIdentityStatus::Incomplete)
+        .then(|| "设备授权信息不完整，请完成浏览器授权".into())
+}
+
 include!("runtime/manager.rs");
 include!("runtime/event_server_runtime.rs");
 include!("runtime/runner.rs");
