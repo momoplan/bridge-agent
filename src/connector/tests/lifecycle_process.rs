@@ -1,3 +1,10 @@
+    #[test]
+    fn lifecycle_timeout_allows_cold_launch_and_preserves_explicit_limits() {
+        assert_eq!(lifecycle_command_timeout(None), Duration::from_secs(120));
+        assert_eq!(lifecycle_command_timeout(Some(5)), Duration::from_secs(5));
+        assert_eq!(lifecycle_command_timeout(Some(0)), Duration::from_secs(1));
+    }
+
     #[cfg(unix)]
     #[test]
     fn lifecycle_command_restores_host_path_for_nested_system_tools() {

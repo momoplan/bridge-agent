@@ -1,3 +1,8 @@
+// Both start and stop can cold-load the same packaged runtime.
+fn lifecycle_command_timeout(seconds: Option<u64>) -> Duration {
+    Duration::from_secs(seconds.unwrap_or(120).max(1))
+}
+
 fn run_start_command(
     app_id: &str,
     command: &ServiceStartCommand,
@@ -50,7 +55,8 @@ fn run_start_command_with_user_path(
                     return Err(error);
                 }
             };
-            let deadline = Instant::now() + Duration::from_secs(timeout_secs.unwrap_or(20).max(1));
+            let command_timeout = lifecycle_command_timeout(*timeout_secs);
+            let deadline = Instant::now() + command_timeout;
             let (status, timed_out) = loop {
                 if let Some(status) = child.try_wait().with_context(|| {
                     format!("failed to wait for local app `{app_id}` lifecycle command")
@@ -91,7 +97,7 @@ fn run_start_command_with_user_path(
                 stderr.extend_from_slice(
                     format!(
                         "\nlifecycle command timed out after {} seconds",
-                        timeout_secs.unwrap_or(20).max(1)
+                        command_timeout.as_secs()
                     )
                     .as_bytes(),
                 );

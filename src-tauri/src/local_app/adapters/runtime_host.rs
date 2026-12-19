@@ -9,7 +9,9 @@ use bridge_agent::{
 };
 use reqwest::Client;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+mod readiness;
 
 pub(crate) fn ensure_lifecycle_command_succeeded(
     action: &str,
@@ -66,31 +68,29 @@ pub(crate) async fn connector_local_app_status(
 async fn wait_for_connector_health(
     config_path: &Path,
     app_id: &str,
-    expected_healthy: bool,
+    goal: readiness::Goal,
+    processes: &ConnectorProcessManager,
 ) -> Result<(), String> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
+    readiness::wait(app_id, goal, || async {
         let status = connector_local_app_status(config_path, app_id, None).await?;
-        let matches = if expected_healthy {
-            !status.health_check_configured || status.status == RegisteredServiceState::Healthy
-        } else {
-            !status.health_check_configured || status.status != RegisteredServiceState::Healthy
-        };
-        if matches {
-            return Ok(());
+        if goal == readiness::Goal::Started
+            && processes.managed_running(app_id).await == Some(false)
+        {
+            return Err(format!(
+                "本地应用 {app_id} 启动失败：宿主管理进程已提前退出"
+            ));
         }
-        if Instant::now() >= deadline {
-            let details = format!(
-                "{}={:?} ({})",
-                status.app_id,
-                status.status,
-                status.detail.as_deref().unwrap_or("无详情")
-            );
-            let expected = if expected_healthy { "健康" } else { "停止" };
-            return Err(format!("等待应用进入{expected}状态超时：{details}"));
+        let healthy = status.status == RegisteredServiceState::Healthy;
+        if !status.health_check_configured || healthy == (goal == readiness::Goal::Started) {
+            return Ok(None);
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+        Ok(Some(format!(
+            "{:?} ({})",
+            status.status,
+            status.detail.as_deref().unwrap_or("无详情")
+        )))
+    })
+    .await
 }
 
 pub(crate) async fn start_connector_and_wait(
@@ -120,16 +120,14 @@ pub(crate) async fn start_connector_and_wait(
         )
         .await);
     }
-    if connector_processes.managed_running(&result.app_id).await == Some(false) {
-        return Err(cleanup_failed_connector_start(
-            connector_processes,
-            config_path,
-            &result.app_id,
-            format!("{action}失败：宿主管理进程已提前退出"),
-        )
-        .await);
-    }
-    if let Err(error) = wait_for_connector_health(config_path, &result.app_id, true).await {
+    if let Err(error) = wait_for_connector_health(
+        config_path,
+        &result.app_id,
+        readiness::Goal::Started,
+        connector_processes,
+    )
+    .await
+    {
         return Err(cleanup_failed_connector_start(
             connector_processes,
             config_path,
@@ -208,7 +206,13 @@ async fn stop_connector_and_wait(
 ) -> Result<ConnectorStartResult, String> {
     let result = connector_processes.stop(app_id, config_path).await?;
     ensure_lifecycle_command_succeeded(action, &result)?;
-    wait_for_connector_health(config_path, &result.app_id, false).await?;
+    wait_for_connector_health(
+        config_path,
+        &result.app_id,
+        readiness::Goal::Stopped,
+        connector_processes,
+    )
+    .await?;
     Ok(result)
 }
 
