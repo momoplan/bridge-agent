@@ -179,6 +179,7 @@ fn relay_frame(message: AgentMessage) -> v1::RelayFrame {
             method: request.method,
             arguments_json: serde_json::to_vec(&request.arguments).unwrap(),
             timeout_secs: request.timeout_secs,
+            resolved_file: None,
         }),
         AgentMessage::LocalAppInvokeRequest(request) => {
             RelayFrameKind::LocalAppInvokeRequest(v1::LocalAppInvokeRequest {

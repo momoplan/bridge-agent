@@ -46,6 +46,37 @@ fn ensure_default_computer_methods(config: &mut AgentConfig) -> bool {
     true
 }
 
+/// The contract of the built-in file methods belongs to this program, so a saved
+/// configuration keeps only the user's choice of which methods are enabled.
+fn ensure_default_file_service(config: &mut AgentConfig) -> bool {
+    let default_service = default_file_service();
+    let Some(service) = config
+        .services
+        .iter_mut()
+        .find(|service| service.name == default_service.name)
+    else {
+        config.services.push(default_service);
+        return true;
+    };
+    let mut changed = false;
+    for default_method in default_service.methods {
+        let Some(method) = service.methods.iter_mut().find(|method| {
+            method.name == default_method.name
+                && matches!(method.binding, MethodBinding::FileTransfer)
+        }) else {
+            continue;
+        };
+        if method.description != default_method.description
+            || method.input_schema != default_method.input_schema
+        {
+            method.description = default_method.description;
+            method.input_schema = default_method.input_schema;
+            changed = true;
+        }
+    }
+    changed
+}
+
 fn ensure_default_shell_service(config: &mut AgentConfig) -> bool {
     if config
         .services

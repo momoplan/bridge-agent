@@ -112,12 +112,13 @@ impl RuntimeRunner {
         .await;
         let registry = self.registry.read().await.clone();
         let result = registry
-            .invoke(
+            .invoke_resolved(
                 request.request_id,
                 &service,
                 &method,
                 request.arguments,
                 request.timeout_secs,
+                request.resolved_file,
             )
             .await;
         let (level, outcome, suffix) = if result.success {

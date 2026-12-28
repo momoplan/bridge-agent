@@ -494,67 +494,26 @@ cargo run -- run
 
 如果你要给最终用户分发，一般不是让用户跑 `cargo run`，而是直接分发 Tauri 打包后的桌面应用。
 
-## 大截图上传协议
+## 截图上传
 
-当 `computer.screenshot` 结果超过 `upload.inline_limit_bytes` 时，`bridge-agent` 不再把整张图内联到 relay 消息里，而是改走上传。默认阈值是 262144 字节，常规桌面截图通常会返回文件引用而不是完整 base64：
+`computer.screenshot` 总是把 PNG 直传对象存储，只向 relay 返回文件引用：
 
-1. `bridge-agent -> prepare upload`
-2. `bridge-agent -> 直传对象存储 / 文件服务`
-3. `bridge-agent -> relay` 只回文件引用
+1. `POST {relay-origin}/api/bridge-agent/device-files/uploads/prepare` 申请上传地址；
+2. 用返回的签名地址 `PUT` 文件内容；
+3. `POST {relay-origin}/api/bridge-agent/device-files/uploads/complete` 登记，成功后才返回结果。
 
-默认的上传准备接口：
-
-- `POST {relay-origin}/api/bridge-agent/uploads/prepare`
-
-其中 `relay-origin` 会从 `relay.url` 自动推导：
-
-- `wss://relay.baijimu.com/ws/agent` -> `https://relay.baijimu.com/api/bridge-agent/uploads/prepare`
-- `ws://127.0.0.1:8080/ws/agent` -> `http://127.0.0.1:8080/api/bridge-agent/uploads/prepare`（旧默认，仅兼容迁移）
-
-也可以通过 `upload.prepare_url` 显式覆盖。
-
-请求头建议：
-
-- `Authorization: Bearer {relay.token}`
-
-请求体示例：
-
-```json
-{
-  "agent_id": "dev_8f5b7bb6308f4b6f8c0d2cb4b5f8a1a4",
-  "workspace_id": 642,
-  "purpose": "computer_screenshot",
-  "content_type": "image/png",
-  "file_name": "bridge-agent-screenshot-1744718123456.png",
-  "size_bytes": 19905790
-}
-```
-
-上传准备响应示例：
-
-```json
-{
-  "file_id": "file_123",
-  "upload_url": "https://oss-example/put-signed-url",
-  "method": "PUT",
-  "headers": {
-    "x-oss-content-sha256": "UNSIGNED-PAYLOAD"
-  },
-  "object_key": "bridge-agent/screenshots/file_123.png",
-  "download_url": "https://download.example.com/file_123",
-  "expires_at": "2026-04-15T20:00:00+08:00"
-}
-```
-
-截图最终通过 relay 返回给上层的结果示例：
+截图是设备文件，保留 30 天，不进入“个人文件”。返回示例：
 
 ```json
 {
   "result_type": "asset_ref",
-  "asset_id": "file_123",
-  "object_key": "bridge-agent/screenshots/file_123.png",
-  "download_url": "https://download.example.com/file_123",
-  "expires_at": "2026-04-15T20:00:00+08:00",
+  "fileReference": {
+    "scope": "baijimu/workspace-core/MODULE/2007",
+    "fileId": "0198f0c2-6d3e-7b1a-9c55-2f7f0f6f8a10"
+  },
+  "asset_id": "0198f0c2-6d3e-7b1a-9c55-2f7f0f6f8a10",
+  "download_url": "https://storage.example.com/signed",
+  "expires_at": "2026-12-28T12:05:00Z",
   "mime_type": "image/png",
   "width": 3024,
   "height": 1964,
@@ -563,11 +522,8 @@ cargo run -- run
 }
 ```
 
-如果没有可用上传接口，同时截图又超过阈值，`bridge-agent` 会返回：
-
-- `error.code = "PAYLOAD_TOO_LARGE"`
-
-这样可以避免继续把 relay 的单消息上限（64 MiB）打爆。
+`download_url` 有效期 5 分钟。之后需要读取时，把 `fileReference` 原样交给平台的文件读取能力；
+不要解析 `scope`，也不要保存签名地址。
 
 ## Connector 私有资源上传
 
@@ -580,7 +536,7 @@ cargo run -- run
 Connector 向 `POST /v1/local-app-assets` 提交其专属数据目录内的图片路径。Bridge Agent
 校验 Connector 安装状态、启用状态、权限、独立凭证、文件真实路径、图片魔数和 5 MB
 上限后，使用宿主自己的 relay token 申请私有 OSS 上传槽位并完成直传。Connector 从不
-获得 relay token。接口返回 `assetId`、`objectKey`、短期 `downloadUrl`、`expiresAt`、
+获得 relay token。接口返回 `fileReference`、`assetId`（等于 `fileReference.fileId`）、短期 `downloadUrl`、`expiresAt`、
 `sha256` 等统一 `asset_ref` 字段。
 
 ## CLI
@@ -1022,12 +978,15 @@ macOS、Windows、Linux 正式包只由 GitHub Actions 的受控 runner 构建�
 
 “文件传输”与“桌面控制”“Shell”并列内置，由宿主统一发布，不需要安装市场应用。
 设备服务清单提供 `files.upload(localPath, fileName?, mimeType?)`、
-`files.download(fileId, localPath, overwrite=false, expectedSha256?)`、
+`files.download(fileReference | fileId, localPath, overwrite=false, expectedSha256?)`、
 `files.queryTransfer(transferId)` 和 `files.cancelTransfer(transferId)`。
-`localPath` 必须是设备上的绝对文件路径；文件归当前设备授权用户的个人空间。
+`localPath` 必须是设备上的绝对文件路径。上传的文件是设备文件：归当前设备授权用户，保留 30 天，
+单个不超过 256 MiB，不进入“个人文件”。下载时 `fileReference` 与 `fileId` 二选一：
+`fileReference` 是调用用户有权读取的任意平台文件，由 Relay 在调用时解析；`fileId` 只读个人文件。
 调用上传下载后立即获取 `transferId`，通过查询等待 `SUCCEEDED`、`FAILED` 或 `CANCELLED`。
 进度字节数表示传输端已读取的字节，上传只有经文件 Owner 完成登记后才算成功。
-成功结果包含 `fileRef`（文件 ID、逻辑路径、文件名、类型、大小、SHA-256），不保存短期签名 URL。
+成功结果包含 `fileRef`：`{fileReference, fileName, mimeType, sizeBytes, sha256}`，不含签名 URL。
+按 `fileId` 下载时，`fileRef` 仍是 `{fileId, path, fileName, mimeType, sizeBytes, sha256}`。
 
 文件字节通过 OSS 签名 URL 传输，不经 Shell、Base64 或 Relay。大文件采用流式读写；
 下载先写临时文件，校验长度和可选 SHA-256，再原子落盘；默认不覆盖已有文件。
@@ -1037,7 +996,7 @@ macOS、Windows、Linux 正式包只由 GitHub Actions 的受控 runner 构建�
 截图复用文件客户端并保持现有 `asset_ref` 包络和尺寸、显示器元数据。
 Connector 图片复用相同的字节上传实现，并继续使用其图片类型、私有数据目录和来源授权规则。
 `device_file_transfers_v1` 能力声明标识截图已由设备完成登记；旧客户端仍按原正式合同由 Relay 完成。
-新文件能力需要 Relay 0.40.0 和 workspace-file-service 8.3.0 提供对应合同，缺少接口时明确失败。
+上传、截图和按 `fileReference` 下载需要 Relay 0.62.0；按 `fileId` 下载仍由 workspace-file-service 提供。缺少接口时明确失败。
 
 ### 本地应用调用本包 Module
 

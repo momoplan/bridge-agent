@@ -79,10 +79,28 @@ impl ServiceRegistry {
         arguments: Value,
         timeout_secs: Option<u64>,
     ) -> InvokeResult {
+        self.invoke_resolved(request_id, service, method, arguments, timeout_secs, None)
+            .await
+    }
+
+    /// `resolved_file` is the content Relay authorized for the calling user.
+    pub(crate) async fn invoke_resolved(
+        &self,
+        request_id: String,
+        service: &str,
+        method: &str,
+        arguments: Value,
+        timeout_secs: Option<u64>,
+        resolved_file: Option<crate::protocol::ResolvedFile>,
+    ) -> InvokeResult {
         let started = Instant::now();
         let response = match self.services.get(service) {
             Some(service_definition) => match service_definition.methods.get(method) {
-                Some(runtime_method) => runtime_method.invoke(arguments, timeout_secs).await,
+                Some(runtime_method) => {
+                    runtime_method
+                        .invoke(arguments, timeout_secs, resolved_file)
+                        .await
+                }
                 None => Err(anyhow!("unknown method `{method}` on service `{service}`")),
             },
             None => Err(anyhow!("unknown service `{service}`")),

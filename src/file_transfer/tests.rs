@@ -16,6 +16,7 @@ use std::sync::{
 use tokio::time::{sleep, Duration, Instant};
 
 const FILE: &str = "00000000-0000-4000-8000-000000000001";
+const SCOPE: &str = "baijimu/workspace-core/MODULE/2007";
 #[derive(Clone, Default)]
 struct Owner {
     base: String,
@@ -33,10 +34,10 @@ fn success(value: Value) -> Json<Value> {
 async fn prepare(State(s): State<Owner>, headers: HeaderMap, Json(v): Json<Value>) -> Json<Value> {
     assert!(headers.get("authorization").is_some());
     assert_eq!(v["contractVersion"], "1.0.0");
-    assert!(v.get("userId").is_none());
+    assert!(v.get("userId").is_none() && v.get("purpose").is_none());
     *s.mime_type.lock().unwrap() = v["mimeType"].as_str().unwrap().into();
     success(
-        json!({"contractVersion":"1.0.0","fileId":FILE,"objectKey":"staging/object","uploadUrl":format!("{}/oss",s.base),"method":"PUT","headers":{"content-type":v["mimeType"]}}),
+        json!({"contractVersion":"1.0.0","fileId":FILE,"uploadUrl":format!("{}/oss",s.base),"method":"PUT","headers":{"content-type":v["mimeType"]},"expiresAt":"2099-01-01T00:00:00Z"}),
     )
 }
 async fn store(State(s): State<Owner>, headers: HeaderMap, body: Bytes) -> axum::http::StatusCode {
@@ -50,23 +51,26 @@ async fn store(State(s): State<Owner>, headers: HeaderMap, body: Bytes) -> axum:
     *s.bytes.lock().unwrap() = body.to_vec();
     axum::http::StatusCode::OK
 }
-fn completion(s: &Owner, size: u64) -> Value {
+fn uploaded(s: &Owner, size: u64) -> Value {
+    json!({"fileReference":{"scope":SCOPE,"fileId":FILE},"fileName":"file.bin","mimeType":s.mime_type.lock().unwrap().clone(),"sizeBytes":size,"download":{"url":format!("{}/oss",s.base),"headers":{},"expiresAt":"2099-01-01T00:00:00Z"}})
+}
+fn personal(s: &Owner, size: u64) -> Value {
     json!({"contractVersion":"1.0.0","fileId":FILE,"fileName":"file.bin","path":"attachments/device_file/file.bin","mimeType":s.mime_type.lock().unwrap().clone(),"sizeBytes":size,"downloadUrl":format!("{}/oss",s.base),"expiresAt":"2099-01-01T00:00:00Z"})
 }
 async fn complete(State(s): State<Owner>, Json(v): Json<Value>) -> Json<Value> {
     assert_eq!(v["fileId"], FILE);
-    assert_eq!(v["objectKey"], "staging/object");
+    assert!(v["agentId"].is_string());
     s.commits.fetch_add(1, Ordering::Relaxed);
     if s.reject_complete.load(Ordering::Relaxed) {
         return Json(
-            json!({"contractVersion":"1.0.0","errorCode":"WORKSPACE_FILE_SERVICE_FORBIDDEN","data":{"message":"设备授权已撤销","retryable":false}}),
+            json!({"contractVersion":"1.0.0","errorCode":"FORBIDDEN","data":{"message":"设备授权已撤销","retryable":false}}),
         );
     }
     let size = s.bytes.lock().unwrap().len() as u64;
-    success(completion(&s, size))
+    success(uploaded(&s, size))
 }
 async fn download(State(s): State<Owner>) -> Json<Value> {
-    success(completion(&s, s.declared_size.load(Ordering::Relaxed)))
+    success(personal(&s, s.declared_size.load(Ordering::Relaxed)))
 }
 async fn content(State(s): State<Owner>) -> Vec<u8> {
     s.bytes.lock().unwrap().clone()
@@ -80,10 +84,24 @@ async fn fixture() -> (Owner, AgentConfig, tokio::task::JoinHandle<()>) {
         ..Owner::default()
     };
     let app = Router::new()
-        .route("/api/bridge-agent/files/uploads/prepare", post(prepare))
-        .route("/api/bridge-agent/files/uploads/complete", post(complete))
+        .route(
+            "/api/bridge-agent/device-files/uploads/prepare",
+            post(prepare),
+        )
+        .route(
+            "/api/bridge-agent/device-files/uploads/complete",
+            post(complete),
+        )
         .route("/api/bridge-agent/files/downloads/prepare", post(download))
         .route("/oss", put(store).get(content))
+        .route(
+            "/resolved",
+            axum::routing::get(|state: State<Owner>, headers: HeaderMap| async move {
+                assert_eq!(headers["x-signed"], "yes");
+                assert!(headers.get("authorization").is_none());
+                content(state).await
+            }),
+        )
         .layer(DefaultBodyLimit::disable())
         .with_state(s.clone());
     let task = tokio::spawn(async move {
@@ -98,7 +116,7 @@ async fn terminal(config: &AgentConfig, id: &Value) -> Value {
     let query = FileMethod::new(config, "queryTransfer").unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let value = query.invoke(json!({"transferId":id})).await.unwrap();
+        let value = query.invoke(json!({"transferId":id}), None).await.unwrap();
         if ["SUCCEEDED", "FAILED", "CANCELLED"].contains(&value["status"].as_str().unwrap()) {
             return value;
         }
@@ -134,6 +152,10 @@ async fn streamed_roundtrip_survives_registry_rebuild_and_checks_hash() {
     assert_eq!(done["status"], "SUCCEEDED");
     assert_eq!(done["bytesTransferred"], bytes.len());
     assert_eq!(
+        done["fileRef"],
+        json!({"fileReference":{"scope":SCOPE,"fileId":FILE},"fileName":"file.bin","mimeType":"application/octet-stream","sizeBytes":bytes.len(),"sha256":format!("{:x}", Sha256::digest(&bytes))})
+    );
+    assert_eq!(
         done["fileRef"]["sha256"],
         format!("{:x}", Sha256::digest(&bytes))
     );
@@ -144,13 +166,18 @@ async fn streamed_roundtrip_survives_registry_rebuild_and_checks_hash() {
         .unwrap()
         .invoke(
             json!({"fileId":FILE,"localPath":output,"expectedSha256":done["fileRef"]["sha256"]}),
+            None,
         )
         .await
         .unwrap();
+    let personal = terminal(&config, &start["transferId"]).await;
+    assert_eq!(personal["status"], "SUCCEEDED");
+    assert_eq!(personal["fileRef"]["fileId"], FILE);
     assert_eq!(
-        terminal(&config, &start["transferId"]).await["status"],
-        "SUCCEEDED"
+        personal["fileRef"]["path"],
+        "attachments/device_file/file.bin"
     );
+    assert!(personal["fileRef"].get("fileReference").is_none());
     assert_eq!(tokio::fs::read(&output).await.unwrap(), bytes);
     assert_eq!(owner.commits.load(Ordering::Relaxed), 1);
     server.abort();
@@ -164,22 +191,22 @@ async fn owner_failure_never_becomes_success_and_cancellation_stops_before_commi
     owner.reject_complete.store(true, Ordering::Relaxed);
     let start = FileMethod::new(&config, "upload")
         .unwrap()
-        .invoke(json!({"localPath":input}))
+        .invoke(json!({"localPath":input}), None)
         .await
         .unwrap();
     let failed = terminal(&config, &start["transferId"]).await;
     assert_eq!(failed["status"], "FAILED");
-    assert_eq!(failed["error"]["code"], "WORKSPACE_FILE_SERVICE_FORBIDDEN");
+    assert_eq!(failed["error"]["code"], "FORBIDDEN");
     assert!(failed.get("fileRef").is_none());
     owner.delay.store(true, Ordering::Relaxed);
     let start = FileMethod::new(&config, "upload")
         .unwrap()
-        .invoke(json!({"localPath":input}))
+        .invoke(json!({"localPath":input}), None)
         .await
         .unwrap();
     FileMethod::new(&config, "cancelTransfer")
         .unwrap()
-        .invoke(json!({"transferId":start["transferId"]}))
+        .invoke(json!({"transferId":start["transferId"]}), None)
         .await
         .unwrap();
     assert_eq!(
@@ -191,7 +218,7 @@ async fn owner_failure_never_becomes_success_and_cancellation_stops_before_commi
     other.relay.token = "different-grant".into();
     assert!(FileMethod::new(&other, "queryTransfer")
         .unwrap()
-        .invoke(json!({"transferId":start["transferId"]}))
+        .invoke(json!({"transferId":start["transferId"]}), None)
         .await
         .is_err());
     server.abort();
@@ -209,7 +236,7 @@ async fn downloads_preserve_existing_file_and_clean_partial_content_on_hash_or_l
         owner.declared_size.store(expected_size, Ordering::Relaxed);
         let error = client
             .download(
-                FILE,
+                client.personal_content(FILE).await.unwrap(),
                 &output,
                 Some(&"0".repeat(64)),
                 Arc::new(AtomicU64::new(0)),
@@ -231,7 +258,7 @@ async fn downloads_preserve_existing_file_and_clean_partial_content_on_hash_or_l
     owner.declared_size.store(5, Ordering::Relaxed);
     let pending = client
         .download(
-            FILE,
+            client.personal_content(FILE).await.unwrap(),
             &output,
             None,
             Arc::new(AtomicU64::new(0)),
@@ -243,7 +270,7 @@ async fn downloads_preserve_existing_file_and_clean_partial_content_on_hash_or_l
     assert_eq!(std::fs::read(&output).unwrap(), b"original");
     let pending = client
         .download(
-            FILE,
+            client.personal_content(FILE).await.unwrap(),
             &output,
             None,
             Arc::new(AtomicU64::new(0)),
@@ -293,15 +320,93 @@ async fn screenshot_uses_shared_upload_and_owner_completion() {
             "screen.png",
             "image/png",
             3,
-            Purpose::Screenshot,
         )
         .await
         .unwrap();
-    assert_eq!(file.file_id, FILE);
+    assert_eq!(file.file_reference.file_id, FILE);
     assert_eq!(file.mime_type, "image/png");
     assert_eq!(owner.commits.load(Ordering::Relaxed), 1);
     assert_eq!(hash, format!("{:x}", Sha256::digest(b"png")));
     server.abort();
+}
+
+#[tokio::test]
+async fn download_by_reference_uses_only_the_content_relay_resolved() {
+    let (owner, config, server) = fixture().await;
+    *owner.bytes.lock().unwrap() = b"hello".to_vec();
+    let dir = tempfile::tempdir().unwrap();
+    let output = dir.path().join("report.txt");
+    let reference = json!({"scope":"baijimu/other/MODULE/1","fileId":"any-owner-id"});
+    let resolved = || crate::protocol::ResolvedFile {
+        file_name: "report.txt".into(),
+        mime_type: "text/plain".into(),
+        size_bytes: 5,
+        url: format!("{}/resolved", owner.base),
+        headers: [("x-signed".to_owned(), "yes".to_owned())].into(),
+    };
+    let method = FileMethod::new(&config, "download").unwrap();
+    let start = method
+        .invoke(
+            json!({"fileReference":reference,"localPath":output}),
+            Some(resolved()),
+        )
+        .await
+        .unwrap();
+    let done = terminal(&config, &start["transferId"]).await;
+    assert_eq!(done["status"], "SUCCEEDED", "{done}");
+    assert_eq!(
+        done["fileRef"],
+        json!({"fileReference":reference,"fileName":"report.txt","mimeType":"text/plain","sizeBytes":5,"sha256":format!("{:x}", Sha256::digest(b"hello"))})
+    );
+    assert_eq!(std::fs::read(&output).unwrap(), b"hello");
+    // A reference the platform did not resolve, and any ambiguous source, never starts.
+    for (arguments, file) in [
+        (json!({"fileReference":reference,"localPath":output}), None),
+        (
+            json!({"fileReference":reference,"fileId":FILE,"localPath":output}),
+            Some(resolved()),
+        ),
+        (json!({"localPath":output}), None),
+    ] {
+        assert!(method.invoke(arguments, file).await.is_err());
+    }
+    let printed = format!("{:?}", resolved());
+    assert!(printed.contains("report.txt") && !printed.contains("resolved"));
+    server.abort();
+}
+
+#[test]
+fn saved_configuration_follows_the_built_in_contract_and_keeps_disabled_methods() {
+    let mut config = AgentConfig::example();
+    let current = config.clone();
+    let files = config
+        .services
+        .iter_mut()
+        .find(|s| s.name == "files")
+        .unwrap();
+    let download = files
+        .methods
+        .iter_mut()
+        .find(|m| m.name == "download")
+        .unwrap();
+    download.input_schema = json!({"type":"object","required":["fileId","localPath"]});
+    download.enabled = false;
+    assert!(config.normalize());
+    let find = |config: &AgentConfig| {
+        config
+            .services
+            .iter()
+            .find(|s| s.name == "files")
+            .unwrap()
+            .methods
+            .iter()
+            .find(|m| m.name == "download")
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(find(&config).input_schema, find(&current).input_schema);
+    assert!(!find(&config).enabled);
+    assert!(!config.normalize());
 }
 
 #[tokio::test]
@@ -318,7 +423,6 @@ async fn object_transfer_outlives_the_control_request_timeout() {
             "file.bin",
             "application/octet-stream",
             4,
-            Purpose::File,
         )
         .await
         .unwrap();

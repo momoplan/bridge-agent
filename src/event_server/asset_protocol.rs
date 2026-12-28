@@ -3,12 +3,6 @@ use super::*;
 use baijimu_cmodel_http::{decode_required_data, CModelHttpError};
 use serde::de::DeserializeOwned;
 
-#[derive(Debug, Deserialize, Serialize)]
-pub(super) enum ContractVersion {
-    #[serde(rename = "1.0.0")]
-    Current,
-}
-
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AssetUploadError {
@@ -131,17 +125,19 @@ pub(super) fn base_url(relay: &str) -> Option<String> {
     if url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
         return None;
     }
-    url.set_path("/api/bridge-agent/local-app-assets/");
+    url.set_path("/api/bridge-agent/device-files/uploads/");
     url.set_query(None);
     url.set_fragment(None);
     Some(url.into())
 }
 
-pub(super) async fn post<I: Serialize, O: DeserializeOwned>(
+pub(super) async fn post<O: DeserializeOwned>(
     state: &EventServerState,
     stage: &'static str,
-    request: &I,
+    mut request: Value,
 ) -> Result<O, AssetUploadError> {
+    request["contractVersion"] = json!("1.0.0");
+    request["agentId"] = json!(state.agent_id);
     let base = state.asset_base_url.as_deref().ok_or_else(|| {
         AssetUploadError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -156,7 +152,7 @@ pub(super) async fn post<I: Serialize, O: DeserializeOwned>(
         .post(format!("{base}{stage}"))
         .timeout(Duration::from_secs(state.upload_timeout_secs))
         .bearer_auth(&state.relay_token)
-        .json(request)
+        .json(&request)
         .send()
         .await
         .map_err(|error| AssetUploadError::transport(error, stage))?;
@@ -168,53 +164,13 @@ pub(super) async fn post<I: Serialize, O: DeserializeOwned>(
     AssetUploadError::decode(status, &bytes, stage)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CompleteAsset<'a> {
-    contract_version: ContractVersion,
-    agent_id: &'a str,
-    workspace_id: Option<u64>,
-    file_id: &'a str,
-    object_key: &'a str,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct CompletedAsset {
-    contract_version: ContractVersion,
-    pub file_id: String,
-    file_name: String,
-    pub path: String,
-    mime_type: String,
-    size_bytes: u64,
-    pub download_url: String,
-    pub expires_at: String,
-}
 pub(super) async fn complete(
     state: &EventServerState,
-    slot: &PrepareAssetUploadResponse,
+    slot: &UploadTicket,
     asset: &ValidatedLocalAsset,
-) -> Result<CompletedAsset, AssetUploadError> {
-    let result: CompletedAsset = post(
-        state,
-        "complete",
-        &CompleteAsset {
-            contract_version: ContractVersion::Current,
-            agent_id: &state.agent_id,
-            workspace_id: state.workspace_id,
-            file_id: &slot.file_id,
-            object_key: &slot.object_key,
-        },
-    )
-    .await?;
-    let _version = &result.contract_version;
-    if result.file_id != slot.file_id
-        || result.mime_type != asset.content_type
-        || result.size_bytes != asset.size_bytes
-        || result.file_name.is_empty()
-        || result.path.is_empty()
-        || result.download_url.is_empty()
-        || result.expires_at.is_empty()
-    {
+) -> Result<UploadedFile, AssetUploadError> {
+    let result: UploadedFile = post(state, "complete", json!({"fileId": slot.file_id})).await?;
+    if !result.matches(&slot.file_id, &asset.content_type, asset.size_bytes) {
         return Err(AssetUploadError::new(
             StatusCode::BAD_GATEWAY,
             "UPLOAD_RESPONSE_INVALID",

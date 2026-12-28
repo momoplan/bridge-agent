@@ -1,4 +1,4 @@
-use crate::config::AgentConfig;
+use crate::{config::AgentConfig, protocol::ResolvedFile};
 use baijimu_cmodel_http::{decode_required_data, CModelHttpError};
 use futures_util::{stream, StreamExt};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -55,24 +55,6 @@ impl From<std::io::Error> for TransferError {
 }
 type Result<T> = std::result::Result<T, TransferError>;
 #[derive(Clone)]
-pub(crate) enum Purpose {
-    File,
-    #[cfg(any(test, target_os = "macos", windows))]
-    Screenshot,
-}
-impl Purpose {
-    fn label(&self) -> &'static str {
-        match self {
-            Self::File => "file",
-            #[cfg(any(test, target_os = "macos", windows))]
-            Self::Screenshot => "screenshot",
-        }
-    }
-    fn endpoint(&self, stage: &str) -> String {
-        format!("/api/bridge-agent/files/uploads/{stage}")
-    }
-}
-#[derive(Clone)]
 pub(crate) struct FileClient {
     client: reqwest::Client,
     base_url: String,
@@ -82,63 +64,110 @@ pub(crate) struct FileClient {
     timeout_secs: u64,
     pub scope: String,
 }
+/// The platform's standard file reference; `scope` names the module that reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FileReference {
+    pub scope: String,
+    pub file_id: String,
+}
+/// Relay's grant to put one device file into object storage.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Ticket {
-    contract_version: String,
-    file_id: String,
-    object_key: String,
-    upload_url: String,
+pub(crate) struct UploadTicket {
+    pub file_id: String,
+    pub upload_url: String,
     method: String,
-    headers: BTreeMap<String, String>,
+    pub headers: BTreeMap<String, String>,
+}
+impl UploadTicket {
+    pub fn usable(&self) -> bool {
+        self.method == "PUT" && !self.file_id.is_empty() && !self.upload_url.is_empty()
+    }
+}
+/// A file Relay has registered for the user of this device.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UploadedFile {
+    pub file_reference: FileReference,
+    pub file_name: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub download: DownloadGrant,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Completion {
-    contract_version: String,
-    pub file_id: String,
-    pub file_name: String,
-    pub path: String,
-    pub mime_type: String,
-    pub size_bytes: u64,
-    pub download_url: String,
+pub(crate) struct DownloadGrant {
+    pub url: String,
     pub expires_at: String,
+}
+impl UploadedFile {
+    pub fn matches(&self, file_id: &str, mime_type: &str, size_bytes: u64) -> bool {
+        self.file_reference.file_id == file_id
+            && !self.file_reference.scope.is_empty()
+            && self.mime_type == mime_type
+            && self.size_bytes == size_bytes
+            && !self.file_name.is_empty()
+            && !self.download.url.is_empty()
+    }
+    pub fn file_ref(self, sha256: String) -> FileRef {
+        FileRef {
+            identity: FileIdentity::Reference {
+                file_reference: self.file_reference,
+            },
+            file_name: self.file_name,
+            mime_type: self.mime_type,
+            size_bytes: self.size_bytes,
+            sha256,
+        }
+    }
+}
+/// A file of the user's personal space, which `files.download` still reads by `fileId`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersonalFile {
+    contract_version: String,
+    file_id: String,
+    file_name: String,
+    path: String,
+    mime_type: String,
+    size_bytes: u64,
+    download_url: String,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FileRef {
-    pub file_id: String,
-    pub path: String,
+    #[serde(flatten)]
+    pub identity: FileIdentity,
     pub file_name: String,
     pub mime_type: String,
     pub size_bytes: u64,
     pub sha256: String,
 }
-impl Completion {
-    fn validate(&self) -> Result<()> {
-        if self.contract_version != "1.0.0"
-            || uuid::Uuid::parse_str(&self.file_id).is_err()
-            || self.path.is_empty()
-            || self.file_name.is_empty()
-            || self.mime_type.is_empty()
-            || self.download_url.is_empty()
-            || self.expires_at.is_empty()
-        {
-            return Err(TransferError::new(
-                "FILE_RESPONSE_INVALID",
-                "文件 Owner 返回的引用无效",
-            ));
-        }
-        Ok(())
-    }
-    pub fn file_ref(&self, sha256: String) -> FileRef {
-        FileRef {
-            file_id: self.file_id.clone(),
-            path: self.path.clone(),
-            file_name: self.file_name.clone(),
-            mime_type: self.mime_type.clone(),
-            size_bytes: self.size_bytes,
-            sha256,
+#[derive(Clone, Debug, Serialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub(crate) enum FileIdentity {
+    Reference { file_reference: FileReference },
+    Personal { file_id: String, path: String },
+}
+/// Content the caller may read now. The URL is signed and never leaves this process.
+pub(crate) struct Content {
+    identity: FileIdentity,
+    file_name: String,
+    mime_type: String,
+    size_bytes: u64,
+    url: String,
+    headers: BTreeMap<String, String>,
+}
+impl Content {
+    pub fn resolved(file_reference: FileReference, file: ResolvedFile) -> Self {
+        Self {
+            identity: FileIdentity::Reference { file_reference },
+            file_name: file.file_name,
+            mime_type: file.mime_type,
+            size_bytes: file.size_bytes,
+            url: file.url,
+            headers: file.headers,
         }
     }
 }
@@ -147,8 +176,7 @@ pub(crate) enum UploadSource {
     Bytes(Vec<u8>),
 }
 pub(crate) struct PendingUpload {
-    ticket: Ticket,
-    purpose: Purpose,
+    file_id: String,
     mime_type: String,
     size_bytes: u64,
     pub sha256: String,
@@ -206,7 +234,6 @@ impl FileClient {
     async fn post<T: DeserializeOwned>(&self, path: &str, mut request: Value) -> Result<T> {
         request["contractVersion"] = json!("1.0.0");
         request["agentId"] = json!(self.agent_id);
-        request["workspaceId"] = json!(self.workspace_id);
         let response = self
             .client
             .post(format!("{}{path}", self.base_url))
@@ -234,16 +261,13 @@ impl FileClient {
         file_name: &str,
         mime_type: &str,
         size_bytes: u64,
-        purpose: Purpose,
         progress: Arc<AtomicU64>,
     ) -> Result<PendingUpload> {
-        let body = json!({"fileName":file_name,"mimeType":mime_type,"sizeBytes":size_bytes,"purpose":purpose.label()});
-        let ticket: Ticket = self.post(&purpose.endpoint("prepare"), body).await?;
-        if ticket.contract_version != "1.0.0"
-            || ticket.method != "PUT"
-            || ticket.object_key.is_empty()
-            || uuid::Uuid::parse_str(&ticket.file_id).is_err()
-        {
+        let body = json!({"fileName":file_name,"mimeType":mime_type,"sizeBytes":size_bytes});
+        let ticket: UploadTicket = self
+            .post("/api/bridge-agent/device-files/uploads/prepare", body)
+            .await?;
+        if !ticket.usable() {
             return Err(TransferError::new(
                 "FILE_RESPONSE_INVALID",
                 "文件 Owner 返回的上传票据无效",
@@ -259,20 +283,20 @@ impl FileClient {
         )
         .await?;
         Ok(PendingUpload {
-            ticket,
-            purpose,
+            file_id: ticket.file_id,
             mime_type: mime_type.into(),
             size_bytes,
             sha256,
         })
     }
-    pub async fn complete(&self, pending: PendingUpload) -> Result<(Completion, String)> {
-        let file: Completion = self.post(&pending.purpose.endpoint("complete"), json!({"fileId":pending.ticket.file_id,"objectKey":pending.ticket.object_key,"purpose":pending.purpose.label()})).await?;
-        file.validate()?;
-        if file.file_id != pending.ticket.file_id
-            || file.size_bytes != pending.size_bytes
-            || file.mime_type != pending.mime_type
-        {
+    pub async fn complete(&self, pending: PendingUpload) -> Result<(UploadedFile, String)> {
+        let file: UploadedFile = self
+            .post(
+                "/api/bridge-agent/device-files/uploads/complete",
+                json!({"fileId":pending.file_id}),
+            )
+            .await?;
+        if !file.matches(&pending.file_id, &pending.mime_type, pending.size_bytes) {
             return Err(TransferError::new(
                 "FILE_RESPONSE_INVALID",
                 "文件 Owner 完成结果与上传不符",
@@ -287,41 +311,57 @@ impl FileClient {
         file_name: &str,
         mime_type: &str,
         size_bytes: u64,
-        purpose: Purpose,
-    ) -> Result<(Completion, String)> {
+    ) -> Result<(UploadedFile, String)> {
         let pending = self
             .prepare_put(
                 source,
                 file_name,
                 mime_type,
                 size_bytes,
-                purpose,
                 Arc::new(AtomicU64::new(0)),
             )
             .await?;
         self.complete(pending).await
     }
+    pub async fn personal_content(&self, file_id: &str) -> Result<Content> {
+        let file: PersonalFile = self
+            .post(
+                "/api/bridge-agent/files/downloads/prepare",
+                json!({"fileId":file_id,"workspaceId":self.workspace_id}),
+            )
+            .await?;
+        if file.contract_version != "1.0.0"
+            || file.file_id != file_id
+            || file.path.is_empty()
+            || file.file_name.is_empty()
+            || file.mime_type.is_empty()
+            || file.download_url.is_empty()
+        {
+            return Err(TransferError::new(
+                "FILE_RESPONSE_INVALID",
+                "文件 Owner 返回的引用无效",
+            ));
+        }
+        Ok(Content {
+            identity: FileIdentity::Personal {
+                file_id: file.file_id,
+                path: file.path,
+            },
+            file_name: file.file_name,
+            mime_type: file.mime_type,
+            size_bytes: file.size_bytes,
+            url: file.download_url,
+            headers: BTreeMap::new(),
+        })
+    }
     pub async fn download(
         &self,
-        file_id: &str,
+        file: Content,
         target: &Path,
         expected_sha256: Option<&str>,
         progress: Arc<AtomicU64>,
         total: Arc<AtomicU64>,
     ) -> Result<PendingDownload> {
-        let file: Completion = self
-            .post(
-                "/api/bridge-agent/files/downloads/prepare",
-                json!({"fileId":file_id}),
-            )
-            .await?;
-        file.validate()?;
-        if file.file_id != file_id {
-            return Err(TransferError::new(
-                "FILE_RESPONSE_INVALID",
-                "文件 Owner 返回了不同文件",
-            ));
-        }
         total.store(file.size_bytes, Ordering::Relaxed);
         let temporary = tempfile::NamedTempFile::new_in(
             target
@@ -330,12 +370,11 @@ impl FileClient {
         )?;
         let (handle, path) = temporary.into_parts();
         let mut handle = tokio::fs::File::from_std(handle);
-        let response = self
-            .client
-            .get(&file.download_url)
-            .send()
-            .await
-            .map_err(TransferError::transport)?;
+        let mut request = self.client.get(&file.url);
+        for (name, value) in &file.headers {
+            request = request.header(name, value);
+        }
+        let response = request.send().await.map_err(TransferError::transport)?;
         if !response.status().is_success() {
             return Err(TransferError::new(
                 "OBJECT_STORAGE_DOWNLOAD_FAILED",
@@ -373,7 +412,13 @@ impl FileClient {
         drop(handle);
         Ok(PendingDownload {
             path,
-            file_ref: file.file_ref(sha256),
+            file_ref: FileRef {
+                identity: file.identity,
+                file_name: file.file_name,
+                mime_type: file.mime_type,
+                size_bytes: file.size_bytes,
+                sha256,
+            },
         })
     }
 }
