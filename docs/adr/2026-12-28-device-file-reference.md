@@ -1,4 +1,4 @@
-# 设备文件改用 fileReference（0.28.0）
+# 设备文件改用 fileReference（0.29.0）
 
 ## 决定
 
@@ -41,6 +41,8 @@ Bundle、平台应用、Hosted Service，以及使用 Connector 图片上传的�
 锁文件里没有其他解析变化。
 
 ## 发布与恢复
+
+版本由用户同日确认为 0.29.0（MINOR）。原定的 0.28.0 已被另一项改动占用。
 
 需要 Relay 0.62.0。其他用户读取 `fileReference` 需要设备模块 9.2.0（workspace-core 115.1.0），
 所以工作区要先升级套件，再更新客户端。没有兼容回退：连接旧 Relay 时上传明确失败。

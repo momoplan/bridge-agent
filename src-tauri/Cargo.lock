@@ -500,7 +500,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-agent"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-agent-desktop"
-version = "0.28.0"
+version = "0.29.0"
 dependencies = [
  "anyhow",
  "axum",
