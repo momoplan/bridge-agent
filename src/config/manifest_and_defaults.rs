@@ -173,7 +173,7 @@ fn default_computer_service() -> ServiceConfig {
         methods: vec![
             computer_method(
                 "screenshot",
-                "Capture the current desktop, upload through the shared file service, and return a PNG asset_ref with dimensions.",
+                "Capture the current desktop, upload it as a device file kept for 30 days, and return a PNG asset_ref with fileReference and dimensions.",
                 ComputerUseAction::Screenshot,
             ),
             computer_method(

@@ -16,10 +16,10 @@ async fn upload_local_app_asset(
     );
     Ok(Json(UploadLocalAppAssetResponse {
         result_type: "asset_ref",
-        asset_id: completed.file_id,
-        object_key: Some(completed.path),
-        download_url: Some(completed.download_url),
-        expires_at: Some(completed.expires_at),
+        asset_id: completed.file_reference.file_id.clone(),
+        file_reference: completed.file_reference,
+        download_url: completed.download.url,
+        expires_at: completed.download.expires_at,
         mime_type: asset.content_type,
         size_bytes: asset.size_bytes,
         sha256,
@@ -92,15 +92,11 @@ fn safe_asset_file_name(requested: Option<&str>, canonical_path: &std::path::Pat
 async fn prepare_local_asset_upload(
     state: &EventServerState,
     asset: &ValidatedLocalAsset,
-) -> Result<PrepareAssetUploadResponse, asset_protocol::AssetUploadError> {
-    let slot: PrepareAssetUploadResponse = asset_protocol::post(state, "prepare", &PrepareAssetUploadRequest {
-        contract_version: asset_protocol::ContractVersion::Current,
-        agent_id: state.agent_id.clone(), workspace_id: state.workspace_id,
-        app_id: asset.app_id.clone(), purpose: asset.purpose.clone(),
-        content_type: asset.content_type.clone(), file_name: asset.file_name.clone(), size_bytes: asset.size_bytes,
-    }).await?;
-    let _version = &slot.contract_version;
-    if uuid::Uuid::parse_str(&slot.file_id).is_err() || slot.object_key.is_empty() || slot.method != "PUT" {
+) -> Result<UploadTicket, asset_protocol::AssetUploadError> {
+    let slot: UploadTicket = asset_protocol::post(state, "prepare", json!({
+        "fileName": asset.file_name, "mimeType": asset.content_type, "sizeBytes": asset.size_bytes,
+    })).await?;
+    if !slot.usable() {
         return Err(asset_protocol::AssetUploadError::new(StatusCode::BAD_GATEWAY, "UPLOAD_RESPONSE_INVALID", "文件服务返回的上传票据无效", false, "prepare"));
     }
     Ok(slot)
@@ -108,7 +104,7 @@ async fn prepare_local_asset_upload(
 
 async fn upload_local_asset_bytes(
     state: &EventServerState,
-    slot: &PrepareAssetUploadResponse,
+    slot: &UploadTicket,
     asset: &ValidatedLocalAsset,
 ) -> Result<(), asset_protocol::AssetUploadError> {
     crate::file_transfer::put_source(&state.http_client, &slot.upload_url, &slot.headers,

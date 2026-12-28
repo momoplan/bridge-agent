@@ -122,6 +122,28 @@ pub struct InvokeRequest {
     pub arguments: Value,
     #[serde(default)]
     pub timeout_secs: Option<u64>,
+    /// Content Relay resolved for a `files.download` FileReference. Decoded only from
+    /// the authenticated Relay device channel, never from the arguments.
+    #[serde(skip)]
+    pub resolved_file: Option<ResolvedFile>,
+}
+
+/// Holds a short-lived signed URL, so `Debug` prints only the file name.
+#[derive(Clone)]
+pub struct ResolvedFile {
+    pub file_name: String,
+    pub mime_type: String,
+    pub size_bytes: u64,
+    pub url: String,
+    pub headers: std::collections::BTreeMap<String, String>,
+}
+
+impl std::fmt::Debug for ResolvedFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResolvedFile")
+            .field("file_name", &self.file_name)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -98,12 +98,12 @@ async fn upload_screenshot(
             &file_name,
             "image/png",
             size_bytes,
-            crate::file_transfer::Purpose::Screenshot,
         )
         .await?;
     Ok(success_outcome(json!({
-        "result_type":"asset_ref", "asset_id":file.file_id, "object_key":file.path,
-        "download_url":file.download_url, "expires_at":file.expires_at,
+        "result_type":"asset_ref", "fileReference":file.file_reference,
+        "asset_id":file.file_reference.file_id,
+        "download_url":file.download.url, "expires_at":file.download.expires_at,
         "mime_type":file.mime_type, "size_bytes":file.size_bytes,
         "width":width,"height":height,"display_id":display_id,
     })))

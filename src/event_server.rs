@@ -6,6 +6,7 @@ use crate::connector::{
     authorize_connector_asset_upload, authorized_event_source, connector_declares_asset_upload,
 };
 use crate::event_delivery::EventQueue;
+use crate::file_transfer::{FileReference, UploadTicket, UploadedFile};
 use crate::logging::LogMetadata;
 use crate::process_identity::is_bridge_agent_process_name;
 use crate::protocol::LocalAppEventEmitted;
@@ -64,7 +65,6 @@ struct EventServerState {
     upload_timeout_secs: u64,
     relay_token: String,
     agent_id: String,
-    workspace_id: Option<u64>,
     http_client: reqwest::Client,
 }
 
@@ -83,37 +83,13 @@ struct UploadLocalAppAssetRequest {
 #[serde(rename_all = "camelCase")]
 struct UploadLocalAppAssetResponse {
     result_type: &'static str,
+    file_reference: FileReference,
     asset_id: String,
-    object_key: Option<String>,
-    download_url: Option<String>,
-    expires_at: Option<String>,
+    download_url: String,
+    expires_at: String,
     mime_type: String,
     size_bytes: u64,
     sha256: String,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PrepareAssetUploadRequest {
-    contract_version: asset_protocol::ContractVersion,
-    agent_id: String,
-    workspace_id: Option<u64>,
-    purpose: String,
-    app_id: String,
-    content_type: String,
-    file_name: String,
-    size_bytes: u64,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PrepareAssetUploadResponse {
-    contract_version: asset_protocol::ContractVersion,
-    file_id: String,
-    upload_url: String,
-    method: String,
-    headers: std::collections::BTreeMap<String, String>,
-    object_key: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -246,7 +222,6 @@ impl LocalEventServer {
                 upload_timeout_secs: config.upload.timeout_secs,
                 relay_token: config.relay.token.clone(),
                 agent_id: config.relay.agent_id.clone(),
-                workspace_id: config.platform.workspace_id,
                 http_client: reqwest::Client::builder()
                     .connect_timeout(Duration::from_secs(15))
                     .redirect(reqwest::redirect::Policy::none())

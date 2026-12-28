@@ -7,8 +7,8 @@ fn default_file_service() -> ServiceConfig {
         start_command: None,
         stop_command: None,
         methods: vec![
-            file_method("upload", "Start uploading a local file to the current authorized user's personal files. Returns transferId; queryTransfer confirms Owner completion and fileRef (fileId, path, name, MIME, size, SHA-256).", file_upload_schema()),
-            file_method("download", "Start downloading a personal fileId to an absolute local path. Atomic completion; overwrite defaults to false. Optional expectedSha256 checks content integrity.", file_download_schema()),
+            file_method("upload", "Start uploading a local file as a device file, kept for 30 days and readable by the user of this device; it is not added to personal files. Returns transferId; on success queryTransfer returns fileRef (fileReference, fileName, mimeType, sizeBytes, sha256). Pass fileReference on to read or download the file.", file_upload_schema()),
+            file_method("download", "Start downloading a file to an absolute local path. Pass exactly one of fileReference (any platform file the calling user may read) and fileId (the user's personal files). Atomic completion; overwrite defaults to false. Optional expectedSha256 checks content integrity.", file_download_schema()),
             file_method("queryTransfer", "Query status, bytesTransferred, totalBytes, fileRef or error. Tasks survive Relay reconnection, but not a Bridge Agent process restart.", file_transfer_id_schema()),
             file_method("cancelTransfer", "Request cancellation of an unfinished transfer. Owner commit and atomic rename are indivisible; queryTransfer reports the actual terminal result.", file_transfer_id_schema()),
         ],
@@ -36,9 +36,15 @@ fn file_upload_schema() -> Value {
 }
 fn file_download_schema() -> Value {
     json!({
-        "type": "object", "required": ["fileId", "localPath"],
+        "type": "object", "required": ["localPath"],
+        "oneOf": [{"required": ["fileReference"]}, {"required": ["fileId"]}],
         "properties": {
-            "fileId": {"type": "string"},
+            "fileReference": {
+                "type": "object", "required": ["scope", "fileId"],
+                "description": "Platform file reference, passed on unchanged.",
+                "properties": {"scope": {"type": "string"}, "fileId": {"type": "string"}}
+            },
+            "fileId": {"type": "string", "description": "File ID in the user's personal files."},
             "localPath": {"type": "string", "description": "Absolute destination path."},
             "overwrite": {"type": "boolean", "default": false},
             "expectedSha256": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"}

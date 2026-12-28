@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-agent"
-version = "0.27.3"
+version = "0.28.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2199,8 +2199,8 @@ checksum = "dc897dd8d9e8bd1ed8cdad82b5966c3e0ecae09fb1907d58efaa013543185d0a"
 
 [[package]]
 name = "relay"
-version = "0.53.0"
-source = "git+https://gitee.com/zxflimit/relay.git?rev=3b074867d3c4d289b18480419b3398a6fdd3835f#3b074867d3c4d289b18480419b3398a6fdd3835f"
+version = "0.62.0"
+source = "git+https://gitee.com/zxflimit/relay.git?rev=a2dee68463a7af1e65a31a07a7d5fa7fe785a750#a2dee68463a7af1e65a31a07a7d5fa7fe785a750"
 dependencies = [
  "prost",
  "protox",

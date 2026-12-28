@@ -1,5 +1,5 @@
-use super::client::{FileClient, FileRef, Purpose, TransferError, UploadSource};
-use crate::config::AgentConfig;
+use super::client::{Content, FileClient, FileRef, FileReference, TransferError, UploadSource};
+use crate::{config::AgentConfig, protocol::ResolvedFile};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -62,7 +62,8 @@ struct Upload {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Download {
-    file_id: String,
+    file_reference: Option<FileReference>,
+    file_id: Option<String>,
     local_path: String,
     #[serde(default)]
     overwrite: bool,
@@ -75,7 +76,11 @@ struct TransferId {
 }
 enum Operation {
     Upload(Upload),
-    Download(Download),
+    Download(Download, Source),
+}
+enum Source {
+    Resolved(Box<Content>),
+    Personal(String),
 }
 enum Ready {
     Upload(super::client::PendingUpload),
@@ -91,7 +96,11 @@ impl FileMethod {
                 .clone(),
         })
     }
-    pub(crate) async fn invoke(&self, arguments: Value) -> anyhow::Result<Value> {
+    pub(crate) async fn invoke(
+        &self,
+        arguments: Value,
+        resolved_file: Option<ResolvedFile>,
+    ) -> anyhow::Result<Value> {
         match self.method.as_str() {
             "upload" => {
                 let args: Upload = serde_json::from_value(arguments)?;
@@ -108,13 +117,24 @@ impl FileMethod {
             "download" => {
                 let mut args: Download = serde_json::from_value(arguments)?;
                 absolute_path(&args.local_path)?;
-                args.file_id = uuid::Uuid::parse_str(&args.file_id)?.to_string();
+                let source = match (args.file_reference.take(), args.file_id.take()) {
+                    (Some(reference), None) => {
+                        let file = resolved_file.ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "fileReference was not resolved by the platform for this call"
+                            )
+                        })?;
+                        Source::Resolved(Box::new(Content::resolved(reference, file)))
+                    }
+                    (None, Some(id)) => Source::Personal(uuid::Uuid::parse_str(&id)?.to_string()),
+                    _ => anyhow::bail!("provide exactly one of fileReference and fileId"),
+                };
                 if args.expected_sha256.as_ref().is_some_and(|value| {
                     value.len() != 64 || !value.bytes().all(|c| c.is_ascii_hexdigit())
                 }) {
                     anyhow::bail!("expectedSha256 must be a 64-digit hexadecimal SHA-256");
                 }
-                self.start(Operation::Download(args)).await
+                self.start(Operation::Download(args, source)).await
             }
             "queryTransfer" | "cancelTransfer" => {
                 let args: TransferId = serde_json::from_value(arguments)?;
@@ -136,7 +156,7 @@ impl FileMethod {
     async fn start(&self, operation: Operation) -> anyhow::Result<Value> {
         let (direction, path) = match &operation {
             Operation::Upload(args) => ("UPLOAD", &args.local_path),
-            Operation::Download(args) => ("DOWNLOAD", &args.local_path),
+            Operation::Download(args, _) => ("DOWNLOAD", &args.local_path),
         };
         let snapshot = Snapshot {
             transfer_id: uuid::Uuid::new_v4().to_string(),
@@ -252,17 +272,20 @@ async fn prepare(
                         .as_deref()
                         .unwrap_or("application/octet-stream"),
                     metadata.len(),
-                    Purpose::File,
                     progress,
                 )
                 .await
                 .map(Ready::Upload)
         }
-        Operation::Download(args) => {
+        Operation::Download(args, source) => {
             let target = PathBuf::from(args.local_path);
+            let content = match source {
+                Source::Resolved(content) => *content,
+                Source::Personal(id) => client.personal_content(&id).await?,
+            };
             client
                 .download(
-                    &args.file_id,
+                    content,
                     &target,
                     args.expected_sha256.as_deref(),
                     progress,

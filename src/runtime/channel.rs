@@ -230,6 +230,15 @@ fn decode_relay_frame(frame: RelayFrame) -> Result<RelayInbound> {
             method: request.method,
             arguments: decode_json_or_null("argumentsJson", &request.arguments_json)?,
             timeout_secs: request.timeout_secs,
+            resolved_file: request
+                .resolved_file
+                .map(|file| crate::protocol::ResolvedFile {
+                    file_name: file.file_name,
+                    mime_type: file.mime_type,
+                    size_bytes: file.size_bytes,
+                    url: file.url,
+                    headers: file.headers.into_iter().collect(),
+                }),
         }),
         RelayFrameKind::LocalAppInvokeRequest(request) => {
             AgentMessage::LocalAppInvokeRequest(LocalAppInvokeRequest {

@@ -47,10 +47,7 @@ impl AgentConfig {
 
     pub fn normalize(&mut self) -> bool {
         let mut changed = ensure_default_computer_methods(self);
-        if !self.services.iter().any(|service| service.name == "files") {
-            self.services.push(default_file_service());
-            changed = true;
-        }
+        changed |= ensure_default_file_service(self);
         changed |= ensure_default_shell_service(self);
         changed |= ensure_service_registration_defaults(self);
         changed |= ensure_default_platform_base_url(self);

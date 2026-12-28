@@ -301,13 +301,24 @@
             method: "call".into(),
             arguments_json: Vec::new(),
             timeout_secs: None,
+            resolved_file: Some(v1::ResolvedFile {
+                file_name: "a.txt".into(),
+                mime_type: "text/plain".into(),
+                size_bytes: 5,
+                url: "https://storage.test/a".into(),
+                headers: [("x-signed".to_owned(), "yes".to_owned())].into(),
+                expires_at: "2030-01-01T00:00:00Z".into(),
+            }),
         };
         let frame = |request: v1::InvokeRequest| v1::RelayFrame {
             frame: Some(RelayFrameKind::InvokeRequest(request)),
         };
         match decode_relay_frame(frame(request.clone())).unwrap() {
             RelayInbound::Message(AgentMessage::InvokeRequest(decoded)) => {
-                assert_eq!(decoded.arguments, Value::Null)
+                assert_eq!(decoded.arguments, Value::Null);
+                let file = decoded.resolved_file.unwrap();
+                assert_eq!((file.file_name.as_str(), file.size_bytes), ("a.txt", 5));
+                assert_eq!(file.headers["x-signed"], "yes");
             }
             _ => panic!("expected invoke_request"),
         }
