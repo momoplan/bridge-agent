@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/momoplan/baijimu-platform-skill",
-  "release": "v2.0.5",
-  "skillSha256": "9dae8a2d1c31b058a851dab9dd395bf86a11aeb25914f32ec509634c3a48545d",
-  "archiveSha256": "8d2fefcc4aaa1b95427ea55d99ffa4470023f934146abfdb5794cb44e3cb3004"
+  "release": "v2.2.0",
+  "skillSha256": "3181016d19ca505fb93125b406452b299ba0ccdd00c528d01d8a916937cec657",
+  "archiveSha256": "3ee611b61e8f492af1d5e3e41f5f4079f87f785440fb0db359b85f5551132dac"
 }
