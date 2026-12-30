@@ -7,6 +7,7 @@ import {
   Settings,
   X
 } from "lucide-react";
+import bjmBadge from "../assets/brand/bjm-badge-light.svg";
 import bjmLogoLight from "../assets/brand/bjm-logo-light.svg";
 import type { DeviceAuthorizationState } from "../device-authorization-state";
 
@@ -107,7 +108,10 @@ export function DesktopSidebar({
           aria-label={authorizationLocked ? "打开设备授权页" : "打开应用首页"}
           title={authorizationLocked ? "打开设备授权页" : "打开应用首页"}
         >
-          <img src={bjmLogoLight} alt="" aria-hidden="true" />
+          <picture>
+            <source media="(max-width: 820px)" srcSet={bjmBadge} />
+            <img src={bjmLogoLight} alt="" aria-hidden="true" />
+          </picture>
           <House className="desktop-brand-home-icon" size={12} aria-hidden="true" />
         </button>
         <div className="desktop-brand-copy">
